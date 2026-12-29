@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { sky, sun, hor } from './sky.js';
 import { clamp } from './world.js';
+import { U, NOISE } from './surface.js';
+import { lights, N } from './lights.js';
 
 // Efectos traídos del recorrido 3D de Kelar: luz de borde, sombras que se difuminan con la distancia,
 // sombra de detalle cerca de la cámara, niebla con rayos de sol y reflejo del mar.
@@ -93,11 +95,11 @@ export class AirPass {
     this.on = true; this.steps = 14;
     this.u = {
       tDepth: { value: null }, tSh: { value: null }, shM: { value: new THREE.Matrix4() }, invP: { value: new THREE.Matrix4() }, camW: { value: new THREE.Matrix4() },
-      sun: { value: new THREE.Vector3(0, 1, 0) }, sunC: { value: new THREE.Color() }, amb: { value: new THREE.Color() }, dens: { value: 0.001 }, base: { value: 0 }, t: { value: 0 },
+      sun: { value: new THREE.Vector3(0, 1, 0) }, sunC: { value: new THREE.Color() }, amb: { value: new THREE.Color() }, dens: { value: 0.001 }, base: { value: 0 }, t: { value: 0 }, lp: { value: lights.pos }, lc: { value: lights.col }, halo: { value: 0 },
     };
     const mk = (uniforms, fragmentShader, defines = {}) => new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader, defines, depthTest: false, depthWrite: false });
     this.mat = mk(this.u, /* glsl */`
-      uniform highp sampler2D tDepth; uniform highp sampler2DShadow tSh; uniform mat4 shM, invP, camW; uniform vec3 sun, sunC, amb; uniform float dens, base, t; varying vec2 vUv;
+      uniform highp sampler2D tDepth; uniform highp sampler2DShadow tSh; uniform mat4 shM, invP, camW; uniform vec3 sun, sunC, amb; uniform float dens, base, t, halo; uniform vec4 lp[${N}]; uniform vec3 lc[${N}]; varying vec2 vUv;
       float h(vec3 p){ p = fract(p * vec3(.1031,.1030,.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
       float n(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y), mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z); }
       void main(){
@@ -115,14 +117,34 @@ export class AirPass {
           float tr = exp(-a * dx);
           S += T * (1. - tr) * (sunC * ph * lit + amb); T *= tr;
         }
+        // halo de cada luz: integral exacta a lo largo de la mirada; los faroles alumbran en cono hacia abajo
+        if (halo > 0.) for (int i = 0; i < ${N}; i++) { vec3 q = lp[i].xyz - o; float b = dot(q, d), h2 = max(dot(q, q) - b * b, .03), h1 = sqrt(h2), I = (atan((D - b) / h1) + atan(b / h1)) / h1;
+          vec3 m = o + d * clamp(b, 0., D) - lp[i].xyz; float cone = lp[i].w > .5 ? .22 + 1.5 * smoothstep(.45, .95, -m.y / (length(m) + .02)) * smoothstep(-6.5, -1., m.y) : 1.; S += lc[i] * I * cone * halo * exp(-length(q) * .012); }
         gl_FragColor = vec4(S, T);
       }`, { STEPS: this.steps });
     // Une la niebla con la imagen y quita píxeles sin valor (NaN), que se extenderían con el brillo
-    this.mix = mk({ tDiffuse: { value: null }, tAir: { value: this.rt.texture }, tDepth: this.u.tDepth, px: { value: new THREE.Vector2() }, on: { value: 1 }, nf: { value: new THREE.Vector2() } }, /* glsl */`
+    this.mix = mk({ tDiffuse: { value: null }, tAir: { value: this.rt.texture }, tDepth: this.u.tDepth, px: { value: new THREE.Vector2() }, on: { value: 1 }, nf: { value: new THREE.Vector2() }, ...U, invP: this.u.invP, camW: this.u.camW, vp: { value: new THREE.Matrix4() }, ssr: { value: 0 } }, /* glsl */`
       uniform sampler2D tDiffuse, tAir; uniform highp sampler2D tDepth; uniform vec2 px, nf; uniform float on; varying vec2 vUv;
+      uniform mat4 invP, camW, vp; uniform float uWet, uRain, uT, ssr; uniform vec3 uZen, uHor; ${NOISE}
       float lin(vec2 q){ return nf.x * nf.y / (nf.y - texture2D(tDepth, q).x * (nf.y - nf.x)); }
+      vec3 wp(vec2 q){ vec4 v = invP * vec4(q * 2. - 1., texture2D(tDepth, q).x * 2. - 1., 1.); return (camW * vec4(v.xyz / v.w, 1.)).xyz; }
+      vec2 ring(vec2 p, float s){ vec2 g = p * s, i = floor(g), f = fract(g) - .5; float r = gh(i), a = fract(uT * 1.3 + r * 7.); vec2 c = (vec2(gh(i + 3.), gh(i + 9.)) - .5) * .5, d = f - c; float l = length(d); return step(gh(i + floor(uT * 1.3 + r * 7.)), uRain) * d / max(l, .01) * sin((l - a * .45) * 60.) * smoothstep(.09, 0., abs(l - a * .45)) * (1. - a); }
+      // Reflejo en charcos y suelo mojado: sigue el rayo por la imagen y toma lo que encuentra
+      vec3 wetRefl(vec3 c, float lz){
+        vec3 o = camW[3].xyz, P = wp(vUv), a = wp(vUv + vec2(px.x, 0.) * .5) - P, a2 = P - wp(vUv - vec2(px.x, 0.) * .5), b = wp(vUv + vec2(0., px.y) * .5) - P, b2 = P - wp(vUv - vec2(0., px.y) * .5);
+        if (dot(a2, a2) < dot(a, a)) a = a2; if (dot(b2, b2) < dot(b, b)) b = b2; vec3 n = normalize(cross(a, b)); float up = smoothstep(.9, .97, n.y) * step(.3, P.y) * (1. - smoothstep(60., 130., lz)); if (up < .01) return c;
+        float pu = puddle(P.xz) * smoothstep(.15, .7, uWet), j = gh(gl_FragCoord.xy), nr = exp(-lz * .08); vec2 rp = (ring(P.xz, 2.6) + ring(P.xz + 4.3, 4.1)) * nr * pu;
+        vec3 V = normalize(P - o), m = normalize(vec3(rp.x * .22, 1., rp.y * .22) + mix(vec3(gn(P.xz * 9.) - .5, 0., gn(P.xz * 9. + 5.) - .5) * .12 + vec3(gh(gl_FragCoord.xy + 3.) - .5, 0., j - .5) * .05, vec3(0.), pu)), R = reflect(V, m); R.y = max(R.y, .01);
+        vec3 r = mix(uHor, uZen, pow(R.y, .45)); float s = .12, st = .12, ps = 0.; vec3 Q = P + vec3(0., .02, 0.);
+        for (int i = 0; i < 26; i++) { vec4 k = vp * vec4(Q + R * (s + st * j), 1.); vec2 q = k.xy / k.w * .5 + .5; if (k.w < .1 || q.x < 0. || q.x > 1. || q.y < 0. || q.y > 1.) break; float d = lin(q);
+          if (k.w > d + .03 && k.w - d < .5 + st * 1.6) { float A = ps, B = s + st * j; for (int e = 0; e < 4; e++) { float M = (A + B) * .5; vec4 u = vp * vec4(Q + R * M, 1.); vec2 w = u.xy / u.w * .5 + .5; if (u.w > lin(w) + .02) { B = M; q = w; } else A = M; }
+            vec2 bl = vec2(0., px.y * mix(5., .7, pu)); vec3 h = min(texture2D(tDiffuse, q).rgb, vec3(5.)) * .5 + min(texture2D(tDiffuse, q + bl).rgb, vec3(5.)) * .25 + min(texture2D(tDiffuse, q - bl).rgb, vec3(5.)) * .25; r = mix(r, h, smoothstep(0., .06, min(min(q.x, 1. - q.x), 1. - q.y))); break; }
+          ps = s + st * j; s += st; st *= 1.24; }
+        float F = .04 + .96 * pow(1. - max(dot(-V, m), 0.), 5.); return mix(c, r, clamp(up * uWet * mix(.03 + F * .34, .16 + F * .95, pu), 0., .92));
+      }
       void main(){
         vec4 c = texture2D(tDiffuse, vUv); bvec3 ok = bvec3(c.r >= 0. && c.r < 6e4, c.g >= 0. && c.g < 6e4, c.b >= 0. && c.b < 6e4); if (!all(ok)) c = vec4(0., 0., 0., 1.);
+        if (ssr > .01) c.rgb = wetRefl(c.rgb, lin(vUv));
         if (on > .5) {
           float z = lin(vUv), W = 0.; vec4 a = vec4(0.);
           for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 q = vUv + vec2(x, y) * px * 1.4; float w = 1. / (.02 + abs(lin(q) - z) / z); a += texture2D(tAir, q) * w; W += w; }
@@ -138,12 +160,12 @@ export class AirPass {
   setSize(w, h) { this.rt.setSize(Math.ceil(w / 2), Math.ceil(h / 2)); this.mix.uniforms.px.value.set(2 / w, 2 / h); }
   light() {
     // Más bruma con el sol bajo y con camanchaca; de día alto casi no se nota
-    const u = this.u, gold = clamp(1.25 - sky.sunDir.y * 2, 0, 1); u.sun.value.copy(sky.sunDir); u.dens.value = .0002 + .0014 * gold * (1 - sky.night) + .003 * sky.fog;
+    const u = this.u, gold = clamp(1.25 - sky.sunDir.y * 2, 0, 1); u.sun.value.copy(sky.sunDir); u.dens.value = .0002 + .0014 * gold * (1 - sky.night) + .003 * sky.fog + .0016 * sky.rain; u.halo.value = .0016 * (.4 + sky.fog * 1.6 + sky.rain * 1.1);
     u.sunC.value.copy(sun.color).multiplyScalar(sun.intensity * .3); u.amb.value.copy(hor).multiplyScalar(.6);
   }
   follow(camera, shadow, base, t) {
     const u = this.u; this.on = !!shadow.map && this.steps > 0;
-    this.mix.uniforms.on.value = this.on ? 1 : 0; this.mix.uniforms.nf.value.set(camera.near, camera.far);
+    this.mix.uniforms.on.value = this.on ? 1 : 0; this.mix.uniforms.ssr.value = this.on ? sky.wet : 0; this.mix.uniforms.vp.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); this.mix.uniforms.nf.value.set(camera.near, camera.far);
     u.invP.value.copy(camera.projectionMatrixInverse); u.camW.value.copy(camera.matrixWorld); u.base.value = base; u.t.value = t;
     if (this.on) { u.tSh.value = shadow.map.depthTexture; u.shM.value.copy(shadow.matrix); }
   }

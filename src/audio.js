@@ -1,12 +1,12 @@
 // Sonido hecho por código: motor, sirena, mar, golpes y tres radios
 import { clamp, lerp } from './world.js';
-let C, master, noise, eng, skid, sea, siren, radioG, on = false;
+let C, master, noise, eng, skid, sea, siren, rainN, radioG, on = false;
 export const audio = { station: 0, stations: ['Radio apagada', 'Radio Camanchaca · cumbia', 'Pampa FM · sintetizadores', 'Radio Salitre · andina'], vol: .8 };
 export function initAudio() {
   if (C) { C.resume(); return; } C = new (window.AudioContext || window.webkitAudioContext)(); master = C.createGain(); master.gain.value = audio.vol; const cp = C.createDynamicsCompressor(); master.connect(cp).connect(C.destination);
   noise = C.createBuffer(1, C.sampleRate * 2, C.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   const loop = (type, f, q) => { const s = C.createBufferSource(); s.buffer = noise; s.loop = true; const b = C.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; const g = C.createGain(); g.gain.value = 0; s.connect(b).connect(g).connect(master); s.start(); return { g: g.gain, f: b.frequency }; };
-  skid = loop('bandpass', 1500, 3.5); sea = loop('lowpass', 480, .3);
+  skid = loop('bandpass', 1500, 3.5); sea = loop('lowpass', 480, .3); rainN = loop('highpass', 2600, .4);
   const g = C.createGain(); g.gain.value = 0; const lp = C.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 400; const o = [1, .5, 1.505].map((m, i) => { const q = C.createOscillator(); q.type = i === 1 ? 'square' : 'sawtooth'; const gg = C.createGain(); gg.gain.value = [.5, .4, .16][i]; q.connect(gg).connect(lp); q.start(); return { q, m }; }); lp.connect(g).connect(master); eng = { g: g.gain, lp: lp.frequency, o };
   const so = C.createOscillator(), sg = C.createGain(), sf = C.createBiquadFilter(); so.type = 'square'; sf.type = 'lowpass'; sf.frequency.value = 1600; sg.gain.value = 0; so.connect(sf).connect(sg).connect(master); so.start(); siren = { f: so.frequency, g: sg.gain };
   radioG = C.createGain(); radioG.gain.value = 0; radioG.connect(master); on = true;
@@ -57,7 +57,7 @@ let gullT = 4, stepT = 0;
 export function updateAudio(dt, s) {
   if (!on) return; const t = C.currentTime, set = (p, v, k = .06) => p.setTargetAtTime(v, t, k);
   if (s.car && !s.paused) { const r = Math.abs(s.speed) / s.vmax, gear = Math.min(4, Math.floor(r * 5.2)), lo = gear / 5.2, rpm = clamp((r - lo) * 5.2 * .75 + (gear ? .3 : .08) + (s.throttle ? .08 : 0), 0, 1.1), f = lerp(s.heavy ? 26 : 38, s.heavy ? 88 : 158, rpm); for (const o of eng.o) set(o.q.frequency, f * o.m, .04); set(eng.lp, 240 + rpm * 1100 + (s.throttle ? 500 : 0)); set(eng.g, .1 + rpm * .08 + (s.throttle ? .06 : 0)); set(skid.g, s.skid * .2); } else { set(eng.g, 0); set(skid.g, 0); }
-  set(sea.g, s.paused ? 0 : clamp(1 - s.seaDist / 260, 0, 1) * (.12 + .06 * Math.sin(t * .7)) + .012); set(siren.g, s.paused ? 0 : clamp(1 - s.sirenDist / 170, 0, 1) ** 1.6 * .075); set(siren.f, 640 + 330 * Math.sin(t * (Math.floor(t / 4) % 2 ? 2.2 : 9)), .02);
+  set(rainN.g, s.paused ? 0 : (s.rain || 0) * .05); set(sea.g, s.paused ? 0 : clamp(1 - s.seaDist / 260, 0, 1) * (.12 + .06 * Math.sin(t * .7)) + .012); set(siren.g, s.paused ? 0 : clamp(1 - s.sirenDist / 170, 0, 1) ** 1.6 * .075); set(siren.f, 640 + 330 * Math.sin(t * (Math.floor(t / 4) % 2 ? 2.2 : 9)), .02);
   if (!s.paused && s.seaDist < 220 && (gullT -= dt) < 0) { gullT = 4 + Math.random() * 9; if (!s.night) play('gull', 1 - s.seaDist / 260); }
   if (s.walk > .8 && (stepT -= dt * s.walk) < 0) { stepT = 1.5; play('step', 1); }
   set(radioG.gain, s.car && audio.station && !s.paused ? .42 : 0, .12);

@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { Builder } from './geo.js';
 import { world, heightAt, terrainAt, addSegment, addDeck, paintSurface, SURF } from './world.js';
 
-export const landMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+import { pieces } from './surface.js';
+export const landMat = pieces(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
 const mat = landMat;
 export const inside = (P, x, z) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > z) !== (P[j][1] > z) && x < (P[j][0] - P[i][0]) * (z - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; return c; };
 

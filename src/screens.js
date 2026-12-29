@@ -17,9 +17,9 @@ export const progress = (p, t) => { $('#load').textContent = t; $('#pct').textCo
 const PREF = 'bahia-brava-ajustes';
 export function initScreens(G, { story, save, begin, apply, back }) {
   const show = s => { document.body.className = s; };
-  let pref = { vol: 80, bright: 100, quality: 'media', char: 0 }; try { Object.assign(pref, JSON.parse(localStorage.getItem(PREF))); } catch { }
+  let pref = { vol: 80, bright: 100, quality: 'media', clima: 'variable', char: 0 }; try { Object.assign(pref, JSON.parse(localStorage.getItem(PREF))); } catch { }
   const keep = () => { try { localStorage.setItem(PREF, JSON.stringify(pref)); } catch { } };
-  for (const id of ['vol', 'bright', 'quality']) { const e = $('#' + id), put = () => { if (e.nextElementSibling) e.nextElementSibling.textContent = e.value + '%'; apply(id, id === 'quality' ? e.value : +e.value); }; e.value = pref[id]; e.addEventListener(id === 'quality' ? 'change' : 'input', () => { pref[id] = id === 'quality' ? e.value : +e.value; put(); keep(); }); put(); }
+  for (const id of ['vol', 'bright', 'quality', 'clima']) { const e = $('#' + id), put = () => { if (e.nextElementSibling) e.nextElementSibling.textContent = e.value + '%'; apply(id, isNaN(+e.value) ? e.value : +e.value); }; e.value = pref[id]; e.addEventListener(e.tagName === 'SELECT' ? 'change' : 'input', () => { pref[id] = isNaN(+e.value) ? e.value : +e.value; put(); keep(); }); put(); }
   // portada
   const m = story.list[save?.done ?? 0]; $('#cont').hidden = !save; if (save) { $('#cont small').textContent = `${CHARS[save.char || 0].name} · ${save.done} de ${story.list.length} misiones · $${save.cash.toLocaleString('es-CL')}`; $('#new').classList.remove('primary'); } else $('#new').classList.add('primary');
   $('#tkind').textContent = !m ? 'Historia completa' : save?.done ? 'Siguiente misión' : 'Primera misión'; $('#ttitle').textContent = m ? m.t : 'Mejillones es tuyo'; $('#ttext').textContent = m ? m.d : 'Quedan turnos de colectivo y gaviotines por encontrar.';

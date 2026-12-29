@@ -1,6 +1,7 @@
 // Cielo, sol, luna, mar, camanchaca y paso del día
 import * as THREE from 'three';
 import { clamp, lerp, seaDepth } from './world.js';
+import { U } from './surface.js';
 
 const C = h => new THREE.Color(h);
 //        hora  cenit      horizonte  sol        int   ambiente
@@ -15,7 +16,7 @@ const KEYS = [
   [20.8, C(0x141c40), C(0x5a3b54), C(0x8a88c0), .5,  .6],
   [24,   C(0x050a18), C(0x101a2e), C(0x7f9cd8), .45, .5],
 ];
-export const sky = { hour: 9.5, night: 0, fog: 0, fogTarget: 0, sunDir: new THREE.Vector3(), rate: 1 / 60 };
+export const sky = { hour: 9.5, night: 0, fog: 0, fogTarget: 0, rain: 0, rainTarget: 0, wet: 0, sunDir: new THREE.Vector3(), rate: 1 / 60 };
 
 export const zen = new THREE.Color(), hor = new THREE.Color(), sunC = new THREE.Color(), mist = C(0xb8b4ac), tmp = new THREE.Color();
 export let dome, sea, sun, hemi, scene;
@@ -37,7 +38,7 @@ export function initSky(s) {
       void main(){ vec3 n=normalize(d); float y=max(n.y,0.); vec3 c=mix(hor,zen,pow(y,.45));
         float s=max(dot(n,normalize(dir)),0.); c+=sunC*(pow(s,900.)*mix(6.,1.6,night)+pow(s,12.)*.22*(1.-night));
         vec2 q=n.xz/(n.y+.12)*1.4+time*.004; float cl=smoothstep(.5,.95,n2(q)*.55+n2(q*2.7)*.3+n2(q*6.)*.15); c=mix(c,mix(hor,sunC,.35)*1.05,cl*.55*smoothstep(.02,.2,n.y)*(1.-night*.8));
-        vec3 g=floor(n*420.); c+=step(.9988,h(g))*night*smoothstep(.05,.3,n.y)*.8; c=mix(c,hor,mistA); gl_FragColor=vec4(c,1.);
+        vec3 g=floor(n*420.); c+=step(.9988,h(g))*night*(1.-min(1.,mistA*2.))*smoothstep(.05,.3,n.y)*.8; c=mix(c,hor,mistA); gl_FragColor=vec4(c,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }` }));
@@ -82,14 +83,17 @@ export function updateSky(dt, focus, cam) {
   sky.night = clamp(sky.hour < 12 ? (6.9 - sky.hour) / 1 : (sky.hour - 19.5) / 1, 0, 1);
   zen.copy(a[1]).lerp(b[1], t); hor.copy(a[2]).lerp(b[2], t); sunC.copy(a[3]).lerp(b[3], t);
   tmp.copy(mist).multiplyScalar(lerp(.9, .09, sky.night)); hor.lerp(tmp, sky.fog * .85); zen.lerp(tmp, sky.fog * .8);
+  sky.rain = lerp(sky.rain, sky.rainTarget, 1 - Math.exp(-dt * .35)); sky.wet = clamp(sky.wet + dt * (sky.rain > .08 ? .09 * sky.rain : -.007), 0, 1);
+  const rn = sky.rain, ov = lerp(1, .1, sky.night); hor.lerp(tmp.setRGB(.30 * ov + .012 * sky.night, .34 * ov + .014 * sky.night, .40 * ov + .05 * sky.night), rn * .85); zen.lerp(tmp.multiplyScalar(.62), rn * .9);
   const isSun = sky.hour > 6.1 && sky.hour < 20.2, p = isSun ? (sky.hour - 6.1) / 14.1 : ((sky.hour + 24 - 20.2) % 24) / 9.9, ang = p * Math.PI;
   sky.sunDir.set(Math.cos(ang), Math.sin(ang) * .95 + .07, -.42).normalize(); // el sol pasa por el norte
-  sun.color.copy(sunC); sun.intensity = lerp(a[4], b[4], t) * (1 - sky.fog * .75) * clamp(sky.sunDir.y * 9, .15, 1);
-  hemi.color.copy(hor).lerp(C2, .45); hemi.intensity = lerp(a[5], b[5], t) * (1 - sky.night * .1);
+  sun.color.copy(sunC); sun.intensity = lerp(a[4], b[4], t) * (1 - sky.fog * .75) * (1 - rn * .8) * clamp(sky.sunDir.y * 9, .15, 1);
+  hemi.color.copy(hor).lerp(C2, .45); hemi.intensity = lerp(a[5], b[5], t) * (1 + sky.night * (.6 + sky.rain * .5));
   const step = 660 / 4096 * 4, fx = Math.round(focus.x / step) * step, fz = Math.round(focus.z / step) * step;
   sun.target.position.set(fx, focus.y, fz); sun.position.copy(sun.target.position).addScaledVector(sky.sunDir, 450);
-  scene.fog.color.copy(hor); scene.fog.density = lerp(.00016, .0135, sky.fog);
-  dome.position.copy(cam.position); const u = dome.material.uniforms; u.night.value = sky.night; u.mistA.value = sky.fog; u.time.value += dt;
+  scene.fog.color.copy(hor); scene.fog.density = lerp(.00016, .0135, sky.fog) + rn * .0028;
+  dome.position.copy(cam.position); const u = dome.material.uniforms; u.night.value = sky.night; u.mistA.value = Math.max(sky.fog, rn * .55); u.time.value += dt;
+  U.uT.value += dt; U.uWet.value = sky.wet; U.uRain.value = rn; U.uDark.value = sky.night; U.uZen.value.copy(zen); U.uHor.value.copy(hor); U.uSun.value.copy(sky.sunDir); U.uSunC.value.copy(sunC).multiplyScalar(1 - Math.max(rn, sky.fog));
   const w = sea.material.uniforms; w.t.value += dt; w.fogD.value = scene.fog.density; w.lum.value = lerp(1, .12, sky.night);
 }
 const C2 = C(0xffffff);
@@ -97,7 +101,7 @@ const C2 = C(0xffffff);
 /** Reflejo del cielo para la pintura de los autos; se rehace cuando el sol ya se movió */
 let pm, env, es, was = new THREE.Vector4(9, 9, 9, 9), now = new THREE.Vector4();
 export function skyEnv(renderer, mats) {
-  now.set(sky.sunDir.x, sky.sunDir.y, sky.sunDir.z, sky.fog + sky.night); if (now.sub(was).length() < .1) return; was.add(now);
+  now.set(sky.sunDir.x, sky.sunDir.y, sky.sunDir.z, sky.fog + sky.night + sky.rain); if (now.sub(was).length() < .1) return; was.add(now);
   if (!pm) { pm = new THREE.PMREMGenerator(renderer); es = new THREE.Scene(); const d = new THREE.Mesh(dome.geometry, dome.material); d.scale.setScalar(.01); es.add(d, new THREE.Mesh(new THREE.CircleGeometry(80, 24).rotateX(-Math.PI / 2).translate(0, -4, 0), new THREE.MeshBasicMaterial({ color: 0x5a4a38 }))); }
   es.children[1].material.color.set(0x5a4a38).multiplyScalar(lerp(1, .08, sky.night)); const o = env; env = pm.fromScene(es, .01, .1, 1000); for (const m of mats) { m.envMap = env.texture; m.envMapIntensity = .7; if (!o) m.needsUpdate = true; } o?.dispose();
 }

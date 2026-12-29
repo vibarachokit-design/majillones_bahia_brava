@@ -1,0 +1,3 @@
+// Costo real por cuadro: dibuja n cuadros y espera a la tarjeta gráfica con readPixels
+window.ritmo = (n = 40) => { const g = G.renderer.getContext(), b = new Uint8Array(4), f = () => { G.frame(1 / 60); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, b); }; for (let i = 0; i < 6; i++) f(); const t = performance.now(); for (let i = 0; i < n; i++) f(); return +((performance.now() - t) / n).toFixed(2); };
+window.lugares = () => { const o = {}; for (const [k, x, z] of [['plaza', -118, -866], ['muelle', -297, -1100], ['paseo', 366, -685], ['neones', 215, -1042]]) { G.player.hidden = false; if (G.car) G.enterExit(); G.player.x = x; G.player.z = z; G.player.y = H0(x, z); for (let i = 0; i < 40; i++) G.frame(1 / 30); o[k] = ritmo(); } return o; };

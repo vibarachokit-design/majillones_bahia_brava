@@ -3,18 +3,35 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { heightAt, surfaceAt, SURF, collide, clamp, lerp, wrapAngle, X0, Z0, W, D } from './world.js';
 import { pick } from './geo.js';
+import { Builder } from './geo.js';
+import { cloth } from './surface.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const CAP = 64;
-const limb = (w, l, d, w2 = w) => { const g = new RoundedBoxGeometry(w, l, d, 2, Math.min(w, d) * .42); g.translate(0, -l / 2 + .03, 0); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const t = clamp(-p.getY(i) / l, 0, 1), s = lerp(1, w2 / w, t); p.setX(i, p.getX(i) * s); p.setZ(i, p.getZ(i) * s); } g.computeVertexNormals(); return g; };
-const torso = (() => { const g = new RoundedBoxGeometry(.42, .6, .24, 3, .1); g.translate(0, .3, 0); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const t = clamp(p.getY(i) / .6, 0, 1); p.setX(i, p.getX(i) * lerp(.78, 1.06, t)); } g.computeVertexNormals(); return g; })();
+/** Cuerpo por secciones [y, radio x, radio z, corrimiento z], con superficie lisa */
+const tube = (S, n = 18) => { const P = [], I = []; for (const [y, rx, rz = rx, oz = 0] of S) for (let i = 0; i <= n; i++) { const a = i / n * Math.PI * 2, c = Math.cos(a), s = Math.sin(a); P.push(Math.sign(c) * Math.abs(c) ** .86 * rx, y, Math.sign(s) * Math.abs(s) ** .92 * rz + oz); }
+  for (let j = 0; j < S.length - 1; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i, b = a + n + 1; I.push(a, a + 1, b, b, a + 1, b + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2)); g.setIndex(I); g.computeVertexNormals(); const N = g.attributes.normal, q = new THREE.Vector3(), r = new THREE.Vector3(); for (let j = 0; j < S.length; j++) { const u = j * (n + 1), w = u + n; q.fromBufferAttribute(N, u).add(r.fromBufferAttribute(N, w)).normalize(); N.setXYZ(u, q.x, q.y, q.z); N.setXYZ(w, q.x, q.y, q.z); } return g; };
+const torso = tube([[.64, .004], [.632, .058, .056], [.6, .085, .072], [.575, .135, .088], [.545, .185, .102], [.5, .204, .114, .004], [.42, .2, .122, .01], [.32, .184, .118, .008], [.2, .168, .108], [.1, .164, .108], [.02, .168, .112], [-.015, .166, .11], [-.02, .1, .07]]);
+const hips = tube([[.13, .145, .09], [.04, .15, .094], [-.03, .168, .12, -.006], [-.085, .15, .108], [-.12, .08, .07], [-.125, .004]]);
+const armU = tube([[.045, .004], [.04, .03], [.02, .046, .052], [-.02, .056, .061], [-.1, .056, .06], [-.2, .05, .052], [-.27, .049, .05], [-.275, .03]], 14), armL = tube([[.03, .004], [.025, .026], [0, .039, .04], [-.07, .042, .042], [-.17, .034, .035], [-.27, .025, .029], [-.29, .004]], 14);
+const legU = tube([[.05, .004], [.045, .05], [0, .086, .096], [-.12, .085, .092], [-.3, .068, .073], [-.42, .06, .063], [-.46, .05, .054], [-.47, .004]], 16), legL = tube([[.035, .004], [.03, .04], [0, .059, .061], [-.1, .059, .066, -.01], [-.24, .05, .055, -.006], [-.37, .052, .06], [-.405, .054, .064], [-.41, .03]], 16);
+// Cabeza con mandíbula, nariz y orejas; la cara (ojos, cejas y boca) va aparte, con sus colores
+const headG = (() => { const g = new THREE.SphereGeometry(.125, 22, 18).scale(.9, 1.15, 1), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i), z = p.getZ(i), k = clamp(-y / .14, 0, 1); p.setX(i, p.getX(i) * (1 - .26 * k * k)); if (z > 0) p.setZ(i, z * (1 - .05 * Math.exp(-((y - .025) ** 2) / .0006)) + .012 * k); } g.computeVertexNormals();
+  const nose = new THREE.ConeGeometry(.018, .055, 7).rotateX(-.28).translate(0, -.008, .128), tip = new THREE.SphereGeometry(.0175, 8, 6).translate(0, -.03, .131), ear = s => new THREE.SphereGeometry(.03, 8, 8).scale(.35, 1.05, .7).translate(s * .112, -.005, -.005); return mergeGeometries([g, nose, tip, ear(1), ear(-1)].map(q => q.toNonIndexed())); })();
+const faceG = (() => { const b = new Builder(), s = (x, y, z, r, c, sx = 1, sy = 1, sz = 1) => b.geo(new THREE.SphereGeometry(r, 10, 8).scale(sx, sy, sz), c, new THREE.Matrix4().makeTranslation(x, y, z));
+  for (const q of [-1, 1]) { s(q * .041, .02, .1015, .0165, 0xe9e4dc, 1.15, .72, .8); s(q * .041, .02, .1125, .0078, 0x24150c, 1, 1, .6); b.box(q * .042, .041, .1135, .04, .0075, .01, 0x1d140f, 0, 0, -q * .12); b.box(q * .042, .031, .113, .036, .004, .008, 0x2a1b14, 0, 0, -q * .1); }
+  s(0, -.066, .1165, .024, 0x8a4a40, 1.05, .22, .42); b.box(0, -.0675, .1255, .04, .0025, .004, 0x4a211c); return b.build(); })();
+const hairG = (() => { const g = new THREE.SphereGeometry(.134, 30, 16, 0, 6.2832, 0, 1.62).scale(.94, 1.13, 1.04).rotateX(-.47), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + .035 * Math.sin(x * 95 + y * 40) * Math.sin(z * 80 - y * 55); p.setXYZ(i, x * k, y * k, z * k); } g.computeVertexNormals(); return g; })();
 const PARTS = { // geometría, cantidad por persona, color
-  torso: [torso, 1, 'shirt'], hips: [new RoundedBoxGeometry(.33, .22, .22, 2, .08), 1, 'pants'], head: [new THREE.SphereGeometry(.125, 14, 12).scale(.9, 1.15, 1), 1, 'skin'], neck: [new THREE.CylinderGeometry(.055, .065, .14, 8), 1, 'skin'],
-  hair: [new THREE.SphereGeometry(.136, 14, 8, 0, 6.29, 0, 1.75).scale(.94, 1.12, 1.04).rotateX(-.35), 1, 'hair'], brim: [new THREE.CylinderGeometry(.15, .15, .025, 14).scale(.85, 1, 1.1).translate(0, .06, .07), 1, 'cap'],
+  torso: [torso, 1, 'shirt'], hips: [hips, 1, 'pants'], head: [headG, 1, 'skin'], face: [faceG, 1, 'face'], collar: [new THREE.TorusGeometry(.07, .02, 6, 14).rotateX(1.35).translate(0, .585, .008), 1, 'shirt'], hand: [mergeGeometries([new RoundedBoxGeometry(.07, .1, .045, 2, .02).translate(0, -.315, .005), new THREE.CapsuleGeometry(.013, .035, 3, 6).rotateX(-.5).translate(0, -.3, .035)].map(q => q.index ? q.toNonIndexed() : q)), 2, 'skin'], neck: [new THREE.CylinderGeometry(.055, .065, .14, 8), 1, 'skin'],
+  hair: [hairG, 1, 'hair'], brim: [new THREE.CylinderGeometry(.15, .15, .025, 14).scale(.85, 1, 1.1).translate(0, .06, .07), 1, 'cap'],
   braid: [new THREE.CapsuleGeometry(.032, .3, 3, 8).rotateX(.16).translate(.06, -.23, -.12), 1, 'braid'], beard: [new THREE.SphereGeometry(.122, 14, 6, 0, 6.29, 2.05, 1.1).scale(.92, 1.2, 1.08).translate(0, -.004, .01), 1, 'beard'],
-  armU: [limb(.115, .3, .12, .095), 2, 'shirt'], armL: [limb(.09, .32, .09, .075), 2, 'skin'], legU: [limb(.165, .46, .17, .13), 2, 'pants'], legL: [limb(.125, .44, .13, .095), 2, 'pants'], shoe: [new RoundedBoxGeometry(.105, .09, .26, 2, .035).translate(0, -.42, .055), 2, 'shoes'],
+  armU: [armU, 2, 'shirt'], armL: [armL, 2, 'skin'], legU: [legU, 2, 'pants'], legL: [legL, 2, 'pants'], shoe: [new RoundedBoxGeometry(.105, .09, .26, 2, .035).translate(0, -.42, .055), 2, 'shoes'],
 };
+const CLOTH = cloth(new THREE.MeshLambertMaterial()), SKINM = new THREE.MeshLambertMaterial();
 const meshes = {}; const col = new THREE.Color(), ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-export function initPeople(scene) { for (const [k, [g, n]] of Object.entries(PARTS)) { const m = new THREE.InstancedMesh(g, new THREE.MeshLambertMaterial(), CAP * n); m.frustumCulled = false; m.castShadow = true; m.setColorAt(0, col); scene.add(m); meshes[k] = m; } }
+export function initPeople(scene) { for (const [k, [g, n]] of Object.entries(PARTS)) { const m = new THREE.InstancedMesh(g, k === 'face' ? new THREE.MeshLambertMaterial({ vertexColors: true }) : ['torso', 'hips', 'armU', 'legU', 'legL', 'collar'].includes(k) ? CLOTH : SKINM, CAP * n); m.frustumCulled = false; m.castShadow = true; m.setColorAt(0, col); scene.add(m); meshes[k] = m; } }
 
 const SKIN = [0xc68e68, 0xb07a55, 0xd8a581, 0x9a6644, 0xe0b594], HAIR = [0x17120f, 0x2b1d14, 0x3d2a1c, 0x6b6560, 0x120f12], SHIRT = [0xc8442e, 0x2f6fa5, 0xe8e2d4, 0x3c3f45, 0xd8a838, 0x5f8a5a, 0x7a4a80, 0x9fb8c8, 0xe07a3a, 0x222831], PANTS = [0x2b3a52, 0x3c3a38, 0x6b5a44, 0x1d2026, 0x55606a];
 const O = () => new THREE.Object3D();
@@ -24,7 +41,7 @@ export class Person {
     this.look = { skin: pick(SKIN), hair: pick(HAIR), shirt: pick(SHIRT), pants: pick(PANTS), shoes: pick([0x1a1a1a, 0xe8e8e8, 0x5a3a24]), cap: null, scale: .94 + Math.random() * .12, ...look };
     const r = this.root = O(), b = this.body = O(); r.add(b); b.position.y = .94; r.scale.setScalar(this.look.scale);
     const j = this.j = { spine: O(), head: O(), aL: O(), aR: O(), fL: O(), fR: O(), lL: O(), lR: O(), sL: O(), sR: O() };
-    b.add(j.spine, j.lL, j.lR); j.spine.add(j.head, j.aL, j.aR); j.head.position.y = .76; j.aL.position.set(.232, .53, 0); j.aR.position.set(-.232, .53, 0); j.fL.position.y = j.fR.position.y = -.27; j.aL.add(j.fL); j.aR.add(j.fR);
+    b.add(j.spine, j.lL, j.lR); j.spine.add(j.head, j.aL, j.aR); j.head.position.y = .76; j.aL.position.set(.214, .53, 0); j.aR.position.set(-.214, .53, 0); j.fL.position.y = j.fR.position.y = -.27; j.aL.add(j.fL); j.aR.add(j.fR);
     j.lL.position.set(.092, -.02, 0); j.lR.position.set(-.092, -.02, 0); j.sL.position.y = j.sR.position.y = -.43; j.lL.add(j.sL); j.lR.add(j.sR);
     j.neck = O(); j.neck.position.y = .62; j.spine.add(j.neck);
   }
@@ -59,8 +76,8 @@ export function drawPeople(list) {
   const n = Object.fromEntries(Object.keys(meshes).map(k => [k, 0]));
   const put = (k, o, c, hide) => { const m = meshes[k], i = n[k]++; m.setMatrixAt(i, hide ? ZERO : o.matrixWorld); m.setColorAt(i, col.set(c ?? 0)); };
   let q = 0; for (const p of list) {
-    if (p.hidden || q++ >= CAP) continue; const j = p.j, L = p.look; put('torso', j.spine, L.shirt); put('hips', p.body, L.pants); put('head', j.head, L.skin); put('neck', j.neck, L.skin); put('hair', j.head, L.cap ?? L.hair); put('brim', j.head, L.cap, L.cap == null); if (L.braid != null) put('braid', j.head, L.braid); if (L.beard != null) put('beard', j.head, L.beard);
-    for (const s of ['L', 'R']) { put('armU', j['a' + s], L.shirt); put('armL', j['f' + s], L.sleeve ?? L.skin); put('legU', j['l' + s], L.pants); put('legL', j['s' + s], L.pants); put('shoe', j['s' + s], L.shoes); }
+    if (p.hidden || q++ >= CAP) continue; const j = p.j, L = p.look; put('torso', j.spine, L.shirt); put('hips', p.body, L.pants); put('head', j.head, L.skin); put('neck', j.neck, L.skin); put('face', j.head, 0xffffff); put('collar', j.spine, L.shirt); put('hair', j.head, L.cap ?? L.hair); put('brim', j.head, L.cap, L.cap == null); if (L.braid != null) put('braid', j.head, L.braid); if (L.beard != null) put('beard', j.head, L.beard);
+    for (const s of ['L', 'R']) { put('armU', j['a' + s], L.shirt); put('armL', j['f' + s], L.sleeve ?? L.skin); put('hand', j['f' + s], L.skin); put('legU', j['l' + s], L.pants); put('legL', j['s' + s], L.pants); put('shoe', j['s' + s], L.shoes); }
   }
   for (const [k, m] of Object.entries(meshes)) { m.count = n[k]; m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
 }

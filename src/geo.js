@@ -2,12 +2,14 @@
 import * as THREE from 'three';
 const tc = new THREE.Color(), v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
 export class Builder {
-  constructor() { this.p = []; this.n = []; this.c = []; this.i = []; this.uv = null; this.m = new THREE.Matrix4(); }
+  constructor() { this.p = []; this.n = []; this.c = []; this.i = []; this.s = []; this.k = 0; this.m = new THREE.Matrix4(); }
+  /** Material de lo que sigue: 0 liso, 1 estuco, 2 zinc, 3 vidrio, 4 madera, 5 hormigón, 6 goma */
+  mat(k) { this.k = k; return this; }
   frame(x, y, z, h = 0) { this.m.makeRotationY(h).setPosition(x, y, z); return this; }
   geo(g, color, local) {
     const M = local ? new THREE.Matrix4().multiplyMatrices(this.m, local) : this.m; nm.getNormalMatrix(M); tc.set(color);
     const o = this.p.length / 3, P = g.attributes.position, N = g.attributes.normal;
-    for (let k = 0; k < P.count; k++) { v.fromBufferAttribute(P, k).applyMatrix4(M); n.fromBufferAttribute(N, k).applyMatrix3(nm).normalize(); this.p.push(v.x, v.y, v.z); this.n.push(n.x, n.y, n.z); this.c.push(tc.r, tc.g, tc.b); }
+    for (let k = 0; k < P.count; k++) { v.fromBufferAttribute(P, k).applyMatrix4(M); n.fromBufferAttribute(N, k).applyMatrix3(nm).normalize(); this.p.push(v.x, v.y, v.z); this.n.push(n.x, n.y, n.z); this.c.push(tc.r, tc.g, tc.b); this.s.push(this.k, v.y - this.m.elements[13]); }
     if (g.index) for (const k of g.index.array) this.i.push(k + o); else for (let k = 0; k < P.count; k++) this.i.push(k + o);
     return this;
   }
@@ -30,7 +32,7 @@ export class Builder {
   build() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
-    g.setIndex(this.i); return g;
+    g.setAttribute('sf', new THREE.Float32BufferAttribute(this.s, 2)); g.setIndex(this.i); return g;
   }
 }
 const BOX = new THREE.BoxGeometry(1, 1, 1);

@@ -1,5 +1,6 @@
 // Mundo: carga el modelo de Mejillones y arma alturas, superficies, choques y red de calles
 import * as THREE from 'three';
+import { ground, facades } from './surface.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // bloques genéricos que se reemplazan por edificios hechos a mano: Municipalidad, Capitanía, Museo e Iglesia
@@ -205,25 +206,7 @@ const LAYERS = { base: SURF.sand, land: SURF.land, walks: SURF.walk, kerbs: SURF
 const OFFSET = { land: 0, paths: -1, walks: -1, kerbs: -2, roads: -3, markings: -6 };
 export const world = { group: new THREE.Group(), meshes: {}, data: null, facade: null };
 
-// Grano de arena, asfalto gastado y pastelones, calculados en el sombreador
 const GROUND = { base: 1, land: 1, paths: 2, walks: 3, kerbs: 2, roads: 4 };
-export function groundDetail(mat, kind) {
-  mat.defines = { SUELO: 1 };
-  mat.customProgramCacheKey = () => 'suelo' + kind;
-  mat.onBeforeCompile = s => {
-    s.vertexShader = 'varying vec3 vW;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(position, 1.)).xyz;');
-    s.fragmentShader = `varying vec3 vW;
-      float gh(vec2 p){ p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.31); }
-      float gn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(gh(i), gh(i + vec2(1, 0)), f.x), mix(gh(i + vec2(0, 1)), gh(i + 1.), f.x), f.y); }
-      ` + s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      { vec2 p = vW.xz; float dist = length(cameraPosition - vW), nearK = exp(-dist * .03), big = gn(p * .045) * .6 + gn(p * .17) * .4, mid = gn(p * 1.1), fine = gn(p * 9.) * .5 + gn(p * 23.) * .5;
-        ${kind === 1 ? 'diffuseColor.rgb *= 1. + (big - .5) * .34 + (mid - .5) * .2 * exp(-dist * .008) + (fine - .5) * .5 * nearK; float st = smoothstep(.86, .9, gn(p * 6.3)) * nearK; diffuseColor.rgb *= 1. - st * .3;'
-        : kind === 4 ? 'diffuseColor.rgb = diffuseColor.rgb * (1.35 + (big - .5) * .9 + (fine - .5) * .9 * nearK) + vec3(.03, .02, .012) * smoothstep(.45, .9, big + mid * .15); float cr = abs(gn(p * .9) + gn(p * 4.) * .25 - .62); diffuseColor.rgb *= 1. - .28 * smoothstep(.01, .0, cr) * step(.5, gn(p * .13)) * exp(-dist * .03);'
-        : kind === 3 ? 'vec2 g = abs(fract(p / 1.2) - .5); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.3, .22, .16), .45) * (1. + (big - .5) * .3 + (fine - .5) * .3 * nearK + (gh(floor(p / 1.2)) - .5) * .14) * (1. - .35 * smoothstep(.475, .5, max(g.x, g.y)) * exp(-dist * .02));'
-        : 'diffuseColor.rgb *= 1. + (big - .5) * .3 + (fine - .5) * .35 * nearK;'} }`);
-  };
-}
-
 export async function loadWorld(buffer, data) {
   world.data = data;
   const gltf = await new GLTFLoader().parseAsync(buffer, '');
@@ -269,20 +252,13 @@ export async function loadWorld(buffer, data) {
 
   // materiales con luz real en vez de los planos del archivo
   const facade = m.walls.material.map; facade.anisotropy = 4;
-  const uNight = { value: 0 }; world.uNight = uNight;
   for (const [name, mesh] of Object.entries(m)) {
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     if (name in OFFSET) { mat.polygonOffset = true; mat.polygonOffsetFactor = OFFSET[name]; mat.polygonOffsetUnits = OFFSET[name] * 4; }
-    if (GROUND[name]) groundDetail(mat, GROUND[name]);
+    if (GROUND[name]) ground(mat, GROUND[name]);
     if (name === 'walls') {
       mat.map = facade; mat.side = THREE.DoubleSide;
-      mat.onBeforeCompile = s => {
-        s.uniforms.uNight = uNight;
-        s.fragmentShader = 'uniform float uNight;\n' + s.fragmentShader.replace('#include <emissivemap_fragment>', `
-          vec2 cellId = floor(vMapUv); float rnd = fract(sin(dot(cellId, vec2(12.99, 78.23)) + floor(vColor.r * 97.0)) * 43758.5);
-          float glass = step(texture2D(map, vMapUv).r, 0.12) * step(0.55, rnd);
-          totalEmissiveRadiance += glass * uNight * mix(vec3(1.0, .62, .25), vec3(.75, .85, 1.0), step(.9, rnd)) * .9;`);
-      };
+      facades(mat);
     }
     mesh.material = mat;
     mesh.receiveShadow = !['lamps'].includes(name);
@@ -318,6 +294,6 @@ function buildOutskirts(base) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx); g.computeVertexNormals();
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true }); groundDetail(mat, 1);
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true }); ground(mat, 1);
   return new THREE.Mesh(g, mat);
 }

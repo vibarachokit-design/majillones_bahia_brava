@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { Builder } from './geo.js';
 import { heightAt, surfaceAt, SURF, collide, clamp, lerp, X0, Z0, W, D } from './world.js';
 import { hitLamps } from './props.js';
+import { carPaint } from './surface.js';
+import { sky } from './sky.js';
 
 const PAINT = [0xf2f2ef, 0xd6d8da, 0x8e969c, 0x25282c, 0xa3221f, 0x1f4f86, 0x2c6b4f, 0xc9922e, 0x7a5a3c, 0x5f7f98];
 const wheelR = .33;
@@ -27,20 +29,45 @@ export const TYPES = {
 };
 for (const [a, b] of [['colectivo', 'sedan'], ['policia', 'suv']]) for (const k of ['lo', 'gl', 'rf']) TYPES[a][k] = TYPES[b][k];
 
+// Carrocería esculpida: secciones a lo largo del auto, con costados curvos, hombro marcado y esquinas redondeadas
+const BODY = [[.9, 0], [.965, .07], [.99, .2], [1, .42], [.988, .56], [.992, .64], [.972, .8], [.935, .92], [.86, .985], [.62, 1.0], [.3, 1.012]], GLASS = [[1, 0], [.975, .25], [.94, .5], [.9, .75], [.865, .92], [.8, .985], [.45, 1.0]];
+function loft(prof, W, sec, bend, N = 30) {
+  const n = prof.length, yb = Math.min(prof[0][1], prof[n - 1][1]), top = prof.reduce((m, q, i) => q[1] > prof[m][1] + .001 ? i : m, 0); let r = 0, f = n - 1; for (let i = 0; i < n; i++) if (prof[i][0] < prof[r][0]) r = i; for (let i = 0; i < n; i++) if (prof[i][0] > prof[f][0]) f = i;
+  const z0 = prof[r][0], z1 = prof[f][0], along = (y, up) => { const L = up ? prof.slice(0, Math.max(r, top) + 1) : prof.slice(Math.min(f, top)).reverse(); for (let i = 1; i < L.length; i++) if (y <= L[i][1]) { const a = L[i - 1], b = L[i]; return a[0] + (b[0] - a[0]) * clamp((y - a[1]) / Math.max(b[1] - a[1], 1e-4), 0, 1); } return up ? -99 : 99; };
+  const tops = prof.slice(r, f + 1), topAt = z => { for (let i = 1; i < tops.length; i++) if (z <= tops[i][0]) { const a = tops[i - 1], b = tops[i]; return a[1] + (b[1] - a[1]) * clamp((z - a[0]) / Math.max(b[0] - a[0], 1e-4), 0, 1); } return tops[tops.length - 1][1]; };
+  const ring = [...sec, ...sec.map(([x, v]) => [-x, v]).reverse()], m = ring.length, P = [], I = [], mid = (z0 + z1) / 2, hl = (z1 - z0) / 2;
+  for (let i = 0; i <= N; i++) { const u = i / N, z = mid - hl * Math.cos(u * Math.PI) * (.82 + .18 * Math.abs(Math.cos(u * Math.PI))), T = topAt(z), pl = 1 - bend * Math.abs((z - mid) / hl) ** 4;
+    for (const [x, v] of ring) { const y = yb + (T - yb) * v; P.push(x * W / 2 * pl, y, clamp(z, Math.max(-99, along(Math.min(y, T), true)), along(Math.min(y, T), false))); } }
+  for (let i = 0; i < N; i++) for (let j = 0; j < m - 1; j++) { const a = i * m + j, b = a + m; I.push(a, a + 1, b, b, a + 1, b + 1); }
+  for (const [i, s] of [[0, 1], [N, -1]]) { const o = P.length / 3; for (let j = 0; j < m; j++) P.push(P[(i * m + j) * 3], P[(i * m + j) * 3 + 1], P[(i * m + j) * 3 + 2]); for (let j = 0; j < m / 2 - 1; j++) { const a = o + j, b = o + j + 1, c = o + m - 1 - j, d = c - 1; s > 0 ? I.push(a, c, b, b, c, d) : I.push(a, b, c, b, d, c); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals(); return g;
+}
+const strut = (b, p, q, w, h, c) => { const a = new THREE.Vector3(...p), d = new THREE.Vector3(...q).sub(a), L = d.length(); b.geo(new THREE.BoxGeometry(w, h, L + .04), c, new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), d.normalize())).setPosition(a.addScaledVector(d, L / 2))); };
+
 function buildType(t) {
   const P = new Builder(), X = new Builder(), H = new Builder(), T = new Builder(), w = t.W, L2 = t.L / 2;
-  P.side(t.lo, w, 0xffffff, .09); (t.roof ? X : P).side(t.rf, w * .82, t.roof || 0xffffff, .05);
-  X.side(t.gl, w * .86, 0x11181e, .07);
+  const big = t.bus || t.truck, C = t.roof ? X : P, cc = t.roof || 0xffffff;
+  if (big) { P.side(t.lo, w, 0xffffff, .09).side(t.rf, w * .82, 0xffffff, .05); X.mat(3).side(t.gl, w * .86, 0x11181e, .07).mat(0); }
+  else {
+    P.geo(loft(t.lo, w, BODY, .1), 0xffffff); X.mat(3).geo(loft(t.gl, w * .88, GLASS, .05, 22), 0x0c1216).mat(0); C.geo(loft(t.rf, w * .8, [[.93, 0], [.97, .3], [.96, .6], [.88, .88], [.6, 1], [.3, 1.02]], .06, 14), cc);
+    const [g0, g1, g2, g3] = t.gl, xb = w * .422, xt = w * .378; for (const s of [-1, 1]) { strut(C, [s * xb, g0[1], g0[0]], [s * xt, g1[1], g1[0]], .06, .1, cc); strut(C, [s * xb, g3[1], g3[0]], [s * xt, g2[1], g2[0]], .055, .06, cc); const m = (g1[0] + g2[0]) / 2; strut(X, [s * (xb + .006), g0[1], m - .06], [s * (xt + .008), g1[1], m - .1], .03, .09, 0x0b0c0e); strut(X, [s * (xb + .012), g0[1] + .015, g0[0] + .1], [s * (xb + .012), g3[1] + .015, g3[0] - .1], .02, .03, 0x24272a); }
+    // uniones de puertas, capó y maletero, estribo, parrilla, limpiaparabrisas y escape
+    const yb = t.lo[0][1], yt = t.gl[0][1]; for (const s of [-1, 1]) { for (const z of [g2[0] + .42, (g1[0] + g2[0]) / 2 - .06, ...(t.bed ? [] : [g1[0] + .02])]) X.box(s * (w / 2 - .004), yb + .14, z, .012, yt - yb - .2, .014, 0x08090a); X.box(s * (w / 2 - .02), yb - .03, 0, .06, .1, t.wb - t.r * 2.3, 0x15171a).box(s * (w / 2 - .003), yb + .26, 0, .018, .045, t.wb - t.r * 2.5, 0x1c1f22); }
+    for (const s of [-1, 1]) X.box(s * .28, g3[1] + .03, g3[0] + .02, .5, .012, .02, 0x0a0a0b, s * .1); X.geo(new THREE.CylinderGeometry(.035, .035, .16, 10).rotateX(Math.PI / 2), 0x8d9195, new THREE.Matrix4().makeTranslation(-w * .3, yb - .02, -L2 + .05));
+    const fz = t.lo[t.lo.length - 1][0], fy = t.lo[t.lo.length - 2][1]; for (let k = 0; k < 3; k++) X.box(0, fy - .1 + k * .045, fz + .062, w * .38, .014, .02, 0x9aa0a4);
+    for (const s of [-1, 1]) X.geo(new THREE.CylinderGeometry(.05, .05, .04, 12).rotateX(Math.PI / 2), 0xd8dde0, new THREE.Matrix4().makeTranslation(s * w * .36, yb + .1, fz + .09));
+  }
   for (const s of [-1, 1]) for (const z of [1, -1]) { // pasarruedas
     const g = new THREE.CylinderGeometry(t.r * 1.22, t.r * 1.22, .05, 18).rotateZ(Math.PI / 2); X.geo(g, 0x0b0c0e, new THREE.Matrix4().makeTranslation(s * (w / 2 - .01), t.r + .02, z * t.wb / 2));
   }
   const pil = (z, y0, y1, dz) => { for (const s of [-1, 1]) (t.roof ? X : P).box(s * w * .432, y0, z, .05, y1 - y0, .09, t.roof ? 0x15171a : 0xffffff, 0, dz); };
-  const gy0 = t.gl[0][1], gy1 = t.gl[1][1]; if (!t.bus && !t.truck) pil((t.gl[1][0] + t.gl[2][0]) / 2, gy0, gy1, 0); else if (t.bus) for (let z = -3; z <= 3; z += 1.5) pil(z, gy0, gy1, 0);
+  const gy0 = t.gl[0][1], gy1 = t.gl[1][1]; if (t.bus) for (let z = -3; z <= 3; z += 1.5) pil(z, gy0, gy1, 0);
   const front = t.lo[t.lo.length - 1][0], ly = t.truck ? .95 : t.lo[t.lo.length - 2][1] + (t.bus ? -.3 : .02), by = t.lo[1][1] - (t.bus ? .35 : .16);
-  X.box(0, t.lo[0][1] - .02, front - .02, w * .98, .22, .16, 0x1a1c1e).box(0, t.lo[0][1] - .02, -L2 + .1, w * .98, .22, .16, 0x1a1c1e);
+  if (big) X.box(0, t.lo[0][1] - .02, front - .02, w * .98, .22, .16, 0x1a1c1e).box(0, t.lo[0][1] - .02, -L2 + .1, w * .98, .22, .16, 0x1a1c1e); else for (const [z, s] of [[front - .02, 1], [-L2 + .1, -1]]) for (const [x, r, l] of [[0, 0, .6], [-.36, -.36, .17], [.36, .36, .17]]) X.box(x * w, t.lo[0][1] - .02, z - s * (x ? .045 : 0), w * l, .22, .15, 0x1a1c1e, r * s);
   X.box(0, ly - .1, front + .035, w * .4, .15, .05, 0x101214).box(0, t.lo[0][1] + .24, -L2 + .035, .4, .13, .06, 0xf2f2ea).box(0, t.lo[0][1] + .05, front + .075, .4, .12, .03, 0xf2f2ea);
   for (const s of [-1, 1]) {
-    H.box(s * w * .36, ly - .1, front + .02, w * .19, .15, .09, 0xfff6dc); T.box(s * w * .4, by - .1, -L2 + .06, w * .13, .22, .1, 0xffffff);
+    if (big) { H.box(s * w * .36, ly - .1, front + .02, w * .19, .15, .09, 0xfff6dc); T.box(s * w * .4, by - .1, -L2 + .06, w * .13, .22, .1, 0xffffff); }
+    else { H.box(s * w * .325, ly - .1, front + .012, w * .17, .11, .09, 0xfff6dc, s * .06); X.box(s * w * .325, ly - .12, front, w * .19, .15, .09, 0x0c0d0f, s * .06); T.box(s * w * .345, by - .07, -L2 + .03, w * .13, .15, .09, 0xffffff); X.box(s * w * .345, by - .09, -L2 + .042, w * .15, .19, .09, 0x140506); }
     X.box(s * (w / 2 + .09), gy0 + .02, t.gl[3][0] - .28, .16, .13, .1, 0x15171a);
     if (!t.bus && !t.truck) for (const z of [.12, -.85]) X.box(s * (w / 2 + .005), gy0 - .16, z, .02, .035, .16, 0x4a4e52);
   }
@@ -52,21 +79,26 @@ function buildType(t) {
   if (t.truck) { X.box(0, .62, -.8, 1, .3, 6.4, 0x1b1d1f).side([[-4.1, 1.05], [-4.2, 2.55], [1.6, 2.75], [1.5, 1.05]], w, 0x8d8a82, .05).box(0, 2.4, -1.3, w * .86, .3, 5.2, 0xe6dfcf); for (const s of [-1, 1]) for (let z = -3.6; z < 1.4; z += 1) X.box(s * (w / 2 + .03), 1.1, z, .07, 1.45, .1, 0x6e6b64); }
   return [P, X, H, T].map(b => b.build());
 }
-const wheelGeo = (() => { const b = new Builder(), g = new THREE.CylinderGeometry(1, 1, .62, 18).rotateZ(Math.PI / 2), rim = new THREE.CylinderGeometry(.6, .6, .66, 10).rotateZ(Math.PI / 2); b.geo(g, 0x131416).geo(rim, 0xa9adb0); for (let k = 0; k < 5; k++) b.box(0, -.06, 0, .68, .12, 1.1, 0x606468, 0, k * Math.PI / 5); return b.build(); })();
+const wheelGeo = (() => { // neumático de perfil redondeado, llanta hundida, cinco rayos y disco de freno
+  const b = new Builder(), tire = new THREE.LatheGeometry([[.62, -.29], [.8, -.32], [.93, -.29], [.99, -.2], [1, 0], [.99, .2], [.93, .29], [.8, .32], [.62, .29]].map(q => new THREE.Vector2(...q)), 26).rotateZ(Math.PI / 2), rim = new THREE.LatheGeometry([[.05, -.2], [.5, -.16], [.6, -.29], [.655, -.3], [.655, .3], [.6, .29], [.5, .16], [.05, .2]].map(q => new THREE.Vector2(...q)), 22).rotateZ(Math.PI / 2);
+  b.mat(6).geo(tire, 0x0e0f10).mat(0).geo(rim, 0x2a2d30); for (const s of [-1, 1]) { for (let k = 0; k < 5; k++) { const a = k * Math.PI * .4, m = new THREE.Matrix4().makeRotationX(a).multiply(new THREE.Matrix4().makeTranslation(s * .24, .34, 0)); b.geo(new THREE.BoxGeometry(.07, .56, .17), 0xb4b9bd, m); } b.geo(new THREE.CylinderGeometry(.13, .13, .1, 12).rotateZ(Math.PI / 2), 0xc8ccd0, new THREE.Matrix4().makeTranslation(s * .25, 0, 0)).geo(new THREE.TorusGeometry(.62, .03, 6, 24).rotateY(Math.PI / 2), 0xb4b9bd, new THREE.Matrix4().makeTranslation(s * .29, 0, 0)); } return b.build(); })();
 
 const CAP = 72, M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), E = new THREE.Euler(0, 0, 0, 'YXZ'), Q = new THREE.Quaternion(), P3 = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), col = new THREE.Color();
 export class VehicleRenderer {
   constructor(scene) {
     this.types = {}; const im = (g, m, sh) => { const q = new THREE.InstancedMesh(g, m, CAP); q.frustumCulled = false; q.count = 0; q.castShadow = !!sh; scene.add(q); return q; };
-    const paint = new THREE.MeshStandardMaterial({ roughness: .28, metalness: .25, vertexColors: true }), det = new THREE.MeshStandardMaterial({ roughness: .45, metalness: .1, vertexColors: true });
+    const paint = carPaint(new THREE.MeshStandardMaterial({ roughness: .2, metalness: .35, vertexColors: true, side: THREE.DoubleSide })), det = carPaint(new THREE.MeshStandardMaterial({ roughness: .45, metalness: .1, vertexColors: true, side: THREE.DoubleSide }));
     this.shiny = [paint, det];
     this.headMat = new THREE.MeshBasicMaterial({ vertexColors: true }); const tail = new THREE.MeshBasicMaterial({ vertexColors: true });
-    for (const [k, t] of Object.entries(TYPES)) { const [a, b, c, d] = buildType(t); this.types[k] = { n: 0, m: [im(a, paint, 1), im(b, det, 1), im(c, this.headMat), im(d, tail)] }; this.types[k].m[0].setColorAt(0, col); this.types[k].m[3].setColorAt(0, col); }
+    for (const [k, t] of Object.entries(TYPES)) { const [a, b, c, d] = buildType(t); this.types[k] = { n: 0, m: [im(a, paint, 1), im(b, det, 1), im(c, this.headMat), im(d, tail)] }; this.types[k].m[0].setColorAt(0, col); this.types[k].m[3].setColorAt(0, col); this.types[k].m[2].setColorAt(0, col); }
     this.wheels = im(wheelGeo, det, 1); this.wheels.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 6 * 16), 16);
     const bg = new THREE.BoxGeometry(.5, .13, .32); this.beacon = im(bg, new THREE.MeshBasicMaterial()); this.beacon.setColorAt(0, col);
     const cg = document.createElement('canvas'); cg.width = 64; cg.height = 128; const x = cg.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, 64, 128); x.filter = 'blur(6px)'; const lg = x.createLinearGradient(0, 128, 0, 0); lg.addColorStop(0, '#fff'); lg.addColorStop(1, '#000'); x.fillStyle = lg; x.beginPath(); x.moveTo(24, 122); x.lineTo(40, 122); x.lineTo(58, 8); x.lineTo(6, 8); x.fill();
     this.beamMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cg), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -12, polygonOffsetUnits: -60, side: THREE.DoubleSide, color: 0xffe6b8 });
     this.beams = im(new THREE.PlaneGeometry(6, 15).rotateX(-Math.PI / 2).rotateY(Math.PI).translate(0, 0, 9), this.beamMat); this.beams.renderOrder = 3;
+    const cone = new THREE.CylinderGeometry(.09, 1.5, 9, 18, 1, true).translate(0, -4.5, 0).rotateX(-Math.PI / 2), two = new Builder(); for (const s of [-1, 1]) two.geo(cone, 0xffffff, new THREE.Matrix4().makeRotationX(.035).setPosition(s * .62, 0, 0));
+    this.coneMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { k: { value: 0 } }, vertexShader: 'varying float z, f; void main(){ z = position.z / 9.; mat4 m = modelViewMatrix * instanceMatrix; vec4 p = m * vec4(position, 1.); f = abs(dot(normalize(mat3(m) * normal), normalize(p.xyz))); gl_Position = projectionMatrix * p; }', fragmentShader: 'varying float z, f; uniform float k; void main(){ float a = pow(1. - clamp(z, 0., 1.), 2.2) * f * f * k; gl_FragColor = vec4(vec3(1., .88, .66) * a, a);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}' });
+    this.cones = im(two.build(), this.coneMat); this.cones.renderOrder = 4;
   }
   update(list, night, time) {
     for (const t of Object.values(this.types)) t.n = 0; let w = 0, bc = 0, bm = 0;
@@ -75,14 +107,15 @@ export class VehicleRenderer {
       E.set(v.pitch + v.dynPitch, v.h, v.roll + v.dynRoll); Q.setFromEuler(E); M.compose(P3.set(v.x, v.y, v.z), Q, S1);
       for (const m of T.m) m.setMatrixAt(i, M);
       T.m[0].setColorAt(i, col.set(v.dead ? 0x15120f : v.color)); T.m[3].setColorAt(i, col.setRGB(v.dead ? .02 : v.braking ? 1.6 : night > .3 ? .6 : .32, .01, .01));
-      const on = !v.dead && v.driver;
+      const on = !v.dead && v.driver; T.m[2].setColorAt(i, col.setScalar(v.dead ? .02 : on ? 1 : .3));
       for (let k = 0; k < 4; k++) { const f = k < 2 ? 1 : -1, s = k % 2 ? 1 : -1; E.set(v.spin, f > 0 ? v.steerA : 0, 0); M2.compose(P3.set(s * (v.t.W / 2 - .08), v.t.r - v.susp, f * v.t.wb / 2), Q.setFromEuler(E), new THREE.Vector3(.38, v.t.r, v.t.r)); M2.premultiply(M); this.wheels.setMatrixAt(w++, M2); }
       if (v.t.police) for (const s of [-1, 1]) { M2.makeTranslation(s * .33, 1.95, -.7).premultiply(M); this.beacon.setMatrixAt(bc, M2); const f = v.siren && Math.sin(time * 14 + s * 1.57) > 0; this.beacon.setColorAt(bc++, s > 0 ? col.setRGB(f ? 5 : .25, .02, .02) : col.setRGB(.02, .06, f ? 6 : .3)); }
-      if (on && night > .05) { M2.makeTranslation(0, .1, v.t.L / 2 - 1.2).premultiply(M); this.beams.setMatrixAt(bm++, M2); }
+      if (on && night > .05) { M2.makeTranslation(0, .1, v.t.L / 2 - 1.2).premultiply(M); this.beams.setMatrixAt(bm, M2); M2.makeTranslation(0, v.t.truck ? .95 : v.t.lo[v.t.lo.length - 2][1], v.t.L / 2 + .02).premultiply(M); this.cones.setMatrixAt(bm++, M2); }
     }
     for (const t of Object.values(this.types)) for (const m of t.m) { m.count = t.n; m.visible = t.n > 0; if (t.n) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; } }
     this.wheels.count = w; this.wheels.instanceMatrix.needsUpdate = true; this.beacon.count = bc; this.beacon.instanceMatrix.needsUpdate = true; this.beacon.instanceColor.needsUpdate = true;
     this.beams.count = bm; this.beams.visible = bm > 0; this.beams.instanceMatrix.needsUpdate = true; this.beamMat.opacity = night * .75; this.headMat.color.setScalar(.75 + night * 3);
+    this.cones.count = bm; this.cones.visible = bm > 0; this.cones.instanceMatrix.needsUpdate = true; this.coneMat.uniforms.k.value = night * (.1 + sky.fog * .3 + sky.rain * .22);
   }
 }
 
