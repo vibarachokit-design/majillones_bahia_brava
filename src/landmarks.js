@@ -19,10 +19,6 @@ const C = { x: -488.5, z: -828.4, h: 1.741 }, cs = Math.cos(C.h), sn = Math.sin(
 const YARD = [mu(-14.4, -8.5), mu(10.5, -8.5), mu(10.5, 14), mu(-14.4, 14)], GATE = -2.1;
 let F = 0; // piso de la Municipalidad
 // Plaza
-const PLAZA = [[-168.5, -859], [-57, -877.2], [-51, -868], [-42.5, -806], [-94, -801], [-115.5, -805], [-121.5, -845], [-130, -847.5], [-141, -843.5], [-168.5, -848.5]];
-const CHESS = [[-168.5, -859], [-59, -876.8], [-65, -860], [-89, -829.5], [-107, -838], [-112, -849], [-141, -852], [-168.5, -849]];
-const GARDENS = [[[-64, -857], [-55, -860.5], [-51.5, -827], [-58, -823.5], [-77, -822], [-84, -832]], [[-117, -838], [-109.5, -836], [-105, -829], [-106, -818], [-114, -817]]];
-const FOUNTAIN = [-107, -846], ARC = [-88.5, -825.7];
 const SAILS = [mp(-40, -21), mp(-40, -8), mp(-10, -8), mp(-10, -21)];
 
 /** Antes de levantar las casas: superficies, plataformas, muros y árboles nuevos. */
@@ -41,12 +37,6 @@ export function prepareLandmarks(trees, lamps) {
   for (const s of [22, 40, 58, 76]) lamps.push(pierLamp(s, -2.1, 1)); lamps.push(pierLamp(104, 3, -1, true), pierLamp(80, 7, 1, true));
   paintSurface(p => inside(SAILS, p[0], p[1]), SAILS, SURF.path);
   for (const [x, z, i] of kiosks()) { const h = Math.atan2(M.dx, M.dz) + .785 + (i % 2) * Math.PI, c = Math.cos(h), n = Math.sin(h), at = (u, v) => [x + u * c + v * n, z - u * n + v * c], y = heightAt(x, z); for (const [p, q, r, t, up] of [[-1.7, -1.7, 1.75, -1.7, 3], [-1.7, -1.7, -1.7, .25, 3], [.1, 1.6, 1.7, 1.6, 1.2], [1.65, -.5, 1.65, 1.6, 1.2]]) addSegment(...at(p, q), ...at(r, t), y - 1, y + up, .1); }
-  // plaza
-  paintSurface(p => inside(PLAZA, p[0], p[1]), PLAZA, SURF.path);
-  trees.push([-113, -835, 1.1], [-110, -828, .9], [-112, -821, 1.2], [-67, -851, 1], [-60, -848, 1.2], [-57, -838, 1], [-70, -838, .8], [-66, -827, 1.1], [-74, -828, .9], [-61, -856, .8], [-100, -811, .9], [-82, -812, .9]);
-  for (const [x, z, h] of [[-150, -849.5, 3], [-124, -870, 0], [-96, -875, 0], [-68, -867, -2], [-101, -822, 1.2], [-76, -816, 3.1], [-54, -846, -1.6]]) lamps.push({ x, z, y: heightAt(x, z), h, fall: 0, dir: 0 });
-  ring(...FOUNTAIN, 3.5, 12, 1.1); arc((a, b) => addSegment(...a, ...b, 8, heightAt(...ARC) + 3.6, .25), 5.6);
-  for (const [x, z, h] of BENCHES) { const c = Math.cos(h) * .9, s = Math.sin(h) * .9; addSegment(x - c, z + s, x + c, z - s, 5, heightAt(x, z) + .85, .25); }
   // municipalidad
   F = -1e9; for (const p of [mu(-7.6, 7), mu(7.6, 7), mu(7.6, -7), mu(-7.6, -7)]) F = Math.max(F, heightAt(...p)); F += .75;
   paintSurface(p => inside(YARD, p[0], p[1]), YARD, SURF.path);
@@ -62,7 +52,6 @@ const pierLamp = (s, t, face, side) => { const [x, z] = mp(s, t), h = side ? Mat
 /** Centros de los módulos de artesanos, al costado del acceso al muelle */
 const kiosks = () => { const o = []; for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) if ((i + j) % 2 === 0) o.push([...mp(-37 + i * 5, -18.8 + j * 4.3), o.length]); return o; };
 const CRATES = [[82, -1.8], [83.4, -1.9], [88, 7.6], [98, -1.6], [103.5, 1.5], [104, 7.4]];
-const BENCHES = [[-120, -855, .16], [-100, -858, .16], [-80, -868, .16], [-72, -845, -1.2], [-75, -833, -.8], [-103, -835, 1.6], [-96, -817, .1], [-84, -816, .1], [-145, -855.5, .16]];
 function ring(x, z, r, n, up) { const y = heightAt(x, z); for (let k = 0; k < n; k++) { const a = k / n * 6.2832, b = (k + 1) / n * 6.2832; addSegment(x + Math.cos(a) * r, z + Math.sin(a) * r, x + Math.cos(b) * r, z + Math.sin(b) * r, y - 2, y + up, .05); } }
 /** Semicírculo abierto hacia el norte (el tablero de la plaza) */
 function arc(fn, r, n = 8) { const P = []; for (let k = 0; k <= n; k++) { const a = -.15 + k / n * 3.44; P.push([ARC[0] + Math.cos(a) * r, ARC[1] + Math.sin(a) * r]); } for (let k = 0; k < n; k++) fn(P[k], P[k + 1], k); return P; }
@@ -144,49 +133,6 @@ function pier(group, night) {
 
 // ---------- plaza ----------
 let water;
-function plaza(group, night) {
-  // el pasto y los senderos del modelo original quedan debajo del piso nuevo
-  for (const n of ['land', 'paths']) { const p = world.meshes[n].geometry.attributes.position; for (let i = 0; i < p.count; i++) if (inside(PLAZA, p.getX(i), p.getZ(i))) p.setY(i, p.getY(i) - .45); p.needsUpdate = true; }
-  const X = -170, Z = -880, w = 130, h = 82, k = 15, px = ([x, z]) => [(x - X) * k, (z - Z) * k];
-  const tex = canvasTex(w * k, h * k, g => {
-    const path = P => { g.beginPath(); P.forEach(p => g.lineTo(...px(p))); g.closePath(); };
-    g.fillStyle = '#c4ab97'; g.fillRect(0, 0, w * k, h * k);
-    g.strokeStyle = 'rgba(80,55,40,.22)'; g.lineWidth = 1.5; const ux = .987, uz = -.163; // ejes de la calle
-    const grid = (step) => { for (let q = -220; q < 220; q += step) for (const [a, c] of [[ux, uz], [-uz, ux]]) { const ox = -100 - c * q, oz = -840 + a * q; g.beginPath(); g.moveTo(...px([ox - a * 160, oz - c * 160])); g.lineTo(...px([ox + a * 160, oz + c * 160])); g.stroke(); } };
-    grid(1.5);
-    // paseo de arena hacia el sur
-    g.fillStyle = '#d8bf98'; path([[-116, -816], [-94, -820], [-60, -821], [-60, -800], [-116, -800]]); g.fill();
-    // tablero azul y blanco
-    g.save(); path(CHESS); g.clip(); g.fillStyle = '#5f86ad'; g.fillRect(0, 0, w * k, h * k); const S = 7.3 / 2;
-    for (let i = -30; i < 30; i++) for (let j = -30; j < 30; j++) if (i % 2 === 0 && j % 2 === 0) { const cx = -89.5 + (ux * i - uz * j) * S, cz = -864.6 + (uz * i + ux * j) * S; { g.fillStyle = (i * 7 + j * 3) % 5 ? '#d9e8ee' : '#c6dbe6'; g.beginPath(); for (const [p, q] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) g.lineTo(...px([cx + (ux * p - uz * q) * S, cz + (uz * p + ux * q) * S])); g.fill(); } }
-    g.strokeStyle = 'rgba(30,50,75,.2)'; grid(1.82); g.restore();
-    g.strokeStyle = '#efe6d6'; g.lineWidth = .35 * k; path(CHESS); g.stroke();
-    // jardines y senderos curvos
-    for (const P of GARDENS) { g.fillStyle = '#5d7040'; path(P); g.fill(); g.strokeStyle = '#e4d9c6'; g.lineWidth = .4 * k; g.stroke(); }
-    g.save(); path(GARDENS[0]); g.clip(); g.strokeStyle = '#bfb2a2'; for (const [r, q] of [[17, 2.6], [25.5, 1.8]]) { g.lineWidth = q * k; g.beginPath(); g.arc(...px([-84, -840]), r * k, -1.2, 1.6); g.stroke(); } g.restore();
-    g.fillStyle = '#eee7da'; g.beginPath(); g.arc(...px(ARC), 6.6 * k, -.15, 3.29); g.fill(); g.fillStyle = '#d9c9b4'; g.beginPath(); g.arc(...px(FOUNTAIN), 4.6 * k, 0, 7); g.fill();
-    noiseDots(g, w * k, h * k, 9000);
-    g.globalCompositeOperation = 'destination-in'; g.fillStyle = '#000'; path(PLAZA); g.fill(); g.globalCompositeOperation = 'source-over';
-  });
-  group.add(ground([[X, Z], [X + w, Z], [X + w, Z + h], [X, Z + h]], new THREE.MeshLambertMaterial({ map: tex, alphaTest: .5 }), .07));
-  const b = new Builder(), white = 0xf1ece0;
-  // pileta
-  { const [x, z] = FOUNTAIN, y = heightAt(x, z); b.frame(x, y, z); const ringG = new THREE.LatheGeometry([[3.5, -.6], [3.5, .5], [3.62, .5], [3.62, .62], [3.1, .62], [3.1, .1]].map(p => new THREE.Vector2(...p)), 28); b.geo(ringG, 0x4c5a66).cyl(0, 0, 0, .55, 1.1, white, .4, 12).cyl(0, 1.1, 0, .35, .3, white, 1.5, 20).cyl(0, 1.4, 0, .22, .7, white, .16, 10).cyl(0, 2.1, 0, .2, .18, white, .7, 16);
-    water = new THREE.Group(); const wm = new THREE.MeshLambertMaterial({ color: 0x4fa3bd, transparent: true, opacity: .85 }), jm = new THREE.MeshLambertMaterial({ color: 0xe8f6fa, transparent: true, opacity: .5, depthWrite: false, side: THREE.DoubleSide });
-    const disc = (r, h2) => { const m = new THREE.Mesh(new THREE.CircleGeometry(r, 28).rotateX(-Math.PI / 2), wm); m.position.y = h2; water.add(m); }; disc(3.12, .45); disc(1.4, 1.38);
-    for (const [r0, r1, hh, yy] of [[.72, .95, .95, 1.4], [1.5, 1.8, 1, .42], [.05, .28, .8, 2.25]]) { const m = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, hh, 24, 1, true), jm); m.position.y = yy + hh / 2; m.userData.jet = true; water.add(m); }
-    water.position.set(x, y, z); group.add(water); }
-  // semicírculo de columnas al sur del tablero
-  { const y = heightAt(...ARC), P = arc(() => { }, 5.6); P.forEach(([x, z]) => b.frame(x, y, z).box(0, -.4, 0, .8, .75, .8, 0xd8cdb9).cyl(0, .35, 0, .24, 2.75, white, .2, 10).box(0, 3.1, 0, .6, .16, .6, white));
-    for (let i = 0; i < P.length - 1; i++) { const [x1, z1] = P[i], [x2, z2] = P[i + 1]; b.frame((x1 + x2) / 2, y, (z1 + z2) / 2, Math.atan2(x2 - x1, z2 - z1)).box(0, 3.26, 0, .55, .38, Math.hypot(x2 - x1, z2 - z1) + .3, white).box(0, -.3, 0, .45, .75, Math.hypot(x2 - x1, z2 - z1), 0xe2d8c6); }
-    b.frame(ARC[0], y, ARC[1] + 2).box(0, -.3, 0, 1.6, .7, 1.6, 0xb9ab96).cyl(0, .4, 0, .06, 8.6, 0xd8dadb, .04, 8); addSegment(ARC[0] - .7, ARC[1] + 2, ARC[0] + .7, ARC[1] + 2, y - 1, y + 2, .6); flag(group, ARC[0], y + 8.2, ARC[1] + 2, flagTexture(), 2.6); }
-  for (const [x, z, r] of BENCHES) { b.frame(x, heightAt(x, z), z, r).box(0, .42, 0, 1.8, .07, .5, 0x8a5a34).box(0, .55, -.24, 1.8, .42, .06, 0x8a5a34, 0, -.15); for (const q of [-.7, .7]) b.box(q, -.1, 0, .1, .55, .45, 0x33383b); }
-  // toldo azul junto a Borgoño
-  { const A = [-53.5, -859], B = [-48.8, -827], n = 7, hh = Math.atan2(B[0] - A[0], B[1] - A[1]), d = Math.hypot(B[0] - A[0], B[1] - A[1]) / n;
-    for (let i = 0; i <= n; i++) { const x = A[0] + (B[0] - A[0]) * i / n, z = A[1] + (B[1] - A[1]) * i / n; b.frame(x, heightAt(x, z), z, hh); for (const q of [-1.35, 1.35]) b.cyl(q, -.3, 0, .06, 3.2, 0xdfe3e5, .06, 6); if (i < n) { b.frame(x + (B[0] - A[0]) / n / 2, heightAt(x, z), z + (B[1] - A[1]) / n / 2, hh); b.box(-.75, 2.95, 0, 1.6, .05, d - .12, 0x2f5fb0, 0, 0, .16).box(.75, 2.95, 0, 1.6, .05, d - .12, 0x3a6cc0, 0, 0, -.16); } } }
-  const m = new THREE.Mesh(b.build(), mat); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m);
-}
-
 // ---------- municipalidad ----------
 function townhall(group, night) {
   const b = new Builder(), g = new Builder(), W = 0xece7d8, R = 0xa07f5a, RF = 0xb97f6b, E = 7, y0 = F;
@@ -254,7 +200,7 @@ function townhall(group, night) {
 }
 
 export function buildLandmarks(night) {
-  const group = new THREE.Group(); pier(group, night); plaza(group, night); townhall(group, night);
+  const group = new THREE.Group(); pier(group, night); townhall(group, night);
   return group;
 }
 export function updateLandmarks(t) {

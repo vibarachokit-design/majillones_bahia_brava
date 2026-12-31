@@ -23,13 +23,19 @@ export class Story {
       { t: 'Carga en la pampa', d: 'Trae la tolva amarilla desde las pesqueras. La gente del Jote también la quiere.', who: 'El Chungungo', at: this.spots.taller, pay: 1800, fn: this.m5 }, { t: 'Noche de camanchaca', d: 'El Jote se llevó la plata de la caleta. Encuéntralo entre la niebla.', who: 'Tía Rosa', at: this.spots.rosa, pay: 5000, fn: this.m6 }];
   }
   get current() { return this.list[this.done]; }
-  start(i = this.done) { const m = this.list[i]; if (!m) return; this.marker?.remove(); this.marker = null; this.cur = i; this.run = m.fn.call(this, this.G); this.G.hud.banner(m.t, m.who, 'start'); }
+  start(i = this.done) { const m = this.list[i]; if (!m) return; this.marker?.remove(); this.marker = null; this.cur = i; this.snap ??= this.G.snapshot(); this.mine = []; this.run = m.fn.call(this, this.G); this.G.hud.banner(m.t, m.who, 'start'); }
   offer() { this.marker?.remove(); this.marker = null; const m = this.current; if (m) { this.marker = addMarker(m.at.x, m.at.z, 2.6, 0xffc23c, 3); this.marker.label = m.who; } }
   cleanup() { this.run = null; this.cool = 7; this.temps.forEach(t => t()); this.temps = []; this.target = null; this.timer = null; this.G.hud.objective(''); this.G.hud.timer(null); this.G.hud.vital(null); this.G.hud.talkClear(); sky.fogTarget = this.G.weather; for (const v of this.G.vehicles) if (v !== this.G.car) v.keep = false; if (this.G.car) this.G.car.keep = false; }
-  fail(why) { if (!this.run) return; this.cleanup(); this.G.hud.banner('Misión fallida', why, 'fail'); this.G.sfx('fail'); this.offer(); }
+  /** Al fallar se detiene la partida: hay que reiniciar la misión desde el principio o dejarla */
+  fail(why) { if (!this.run) return; this.cleanup(); this.G.hud.banner('Misión fallida', why, 'fail'); this.G.sfx('fail'); this.G.lose(this.list[this.cur], why); }
+  /** Todo vuelve a como estaba al tomar la misión. again: empieza de nuevo; si no, queda ofrecida y hay que salir de la marca para tomarla */
+  rewind(again) { for (const v of this.mine) this.G.removeVehicle(v); this.mine = []; this.G.restore(this.snap); this.snap = null; if (again) this.start(this.cur); else { this.away = true; this.cool = 0; this.offer(); } }
+  /** Deja la misión sin volver a su inicio: tras quedar noqueado o detenido */
+  drop() { if (this.G.car) { this.G.car.driver = null; this.G.car = null; } for (const v of this.mine) this.G.removeVehicle(v); this.mine = []; this.snap = null; this.offer(); }
   update(dt) {
     this.dt = dt; const G = this.G;
-    if (this.run) { try { if (this.timer != null) { this.timer -= dt; G.hud.timer(this.timer); if (this.timer <= 0) throw new Fail('Se acabó el tiempo'); } if (this.run.next().done) { const m = this.list[this.cur]; this.cleanup(); if (this.cur === this.done) this.done++; G.earn(m.pay); G.hud.banner('Misión cumplida', `${m.t} · +$${m.pay.toLocaleString('es-CL')}`, 'pass'); G.sfx('pass'); G.save(); this.offer(); if (this.done === this.list.length) G.hud.banner('Fin de la historia', 'Mejillones es tuyo. Quedan turnos de colectivo y gaviotines por encontrar.', 'pass', 9); } } catch (e) { if (!(e instanceof Fail)) throw e; this.fail(e.message); } }
+    if (this.run) { try { if (this.timer != null) { this.timer -= dt; G.hud.timer(this.timer); if (this.timer <= 0) throw new Fail('Se acabó el tiempo'); } if (this.run.next().done) { const m = this.list[this.cur]; this.cleanup(); this.snap = null; this.mine = []; if (this.cur === this.done) this.done++; G.earn(m.pay); G.hud.banner('Misión cumplida', `${m.t} · +$${m.pay.toLocaleString('es-CL')}`, 'pass'); G.sfx('pass'); G.save(); this.offer(); if (this.done === this.list.length) G.hud.banner('Fin de la historia', 'Mejillones es tuyo. Quedan turnos de colectivo y gaviotines por encontrar.', 'pass', 9); } } catch (e) { if (!(e instanceof Fail)) throw e; this.fail(e.message); } }
+    else if (this.away) { if (!this.marker || dist(G.focus, this.marker) > this.marker.r + 4) this.away = false; }
     else if ((this.cool = Math.max(0, (this.cool || 0) - dt)) <= 0 && this.marker && !G.job && dist(G.focus, this.marker) < this.marker.r + (G.car ? 1.5 : .3) && Math.hypot(G.focus.vx, G.focus.vz) < 7) { if (G.stars) G.hud.help('Primero saca a la policía de encima.'); else this.start(); }
   }
   // ---------- piezas de guion ----------
@@ -41,7 +47,7 @@ export class Story {
     const m = this.mark(p, r); for (;;) { check?.(); const G = this.G; if (car && G.car !== car) { this.target = car; G.hud.objective('Vuelve al vehículo'); if (dist(G.focus, car) > 220) throw new Fail('Abandonaste el vehículo'); if (car.dead) throw new Fail('El vehículo quedó destruido'); } else { this.target = p; G.hud.objective(txt); if (dist(G.focus, p) < r + 1 && (!stop || Math.hypot(G.focus.vx, G.focus.vz) < 2)) break; } if (car?.dead) throw new Fail('El vehículo quedó destruido'); yield; } m.remove(); this.G.sfx('check'); }
   *board(v, txt) { while (this.G.car !== v) { if (v.dead) throw new Fail('El vehículo quedó destruido'); this.target = v; this.G.hud.objective(txt); yield; } }
   *lose() { while (this.G.stars) { this.target = null; this.G.hud.objective('Pierde a la policía: sal de su vista'); yield; } }
-  car(type, p, color, off = 0) { const v = this.G.addVehicle(type, p.x - Math.cos(p.h) * off, p.z + Math.sin(p.h) * off, p.h, color); v.keep = true; return v; }
+  car(type, p, color, off = 0) { const v = this.G.addVehicle(type, p.x - Math.cos(p.h) * off, p.z + Math.sin(p.h) * off, p.h, color); v.keep = true; this.mine.push(v); return v; }
   driver(v, d) { v.driver = d; return v; }
   limit(a, b, vel, extra) { const f = distanceField(b.x, b.z), q = nearestEdge(a.x, a.z); return Math.min(f.dist[q.e.a.id], f.dist[q.e.b.id]) / vel + extra; }
 

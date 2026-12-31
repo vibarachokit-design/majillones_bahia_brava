@@ -3,6 +3,15 @@ import * as THREE from 'three';
 import { Builder, rng, pick } from './geo.js';
 import { prepareLandmarks, buildLandmarks, updateLandmarks, townhallPlan } from './landmarks.js';
 import { prepareHeritage, buildHeritage, heritagePlans } from './heritage.js';
+import { prepareBarrio, buildBarrio, WIRES } from './barrio.js';
+import { CELLS2, prepareBulevar, buildBulevar } from './bulevar.js';
+import { CELLS3, prepareAndalican, buildAndalican, updateAndalican, propio } from './andalican.js';
+import { CELLS4 } from './fachadas.js';
+import { prepareTenencia, buildTenencia } from './tenencia.js';
+import { prepareCostanera, buildCostanera, enCostanera } from './costanera.js';
+import { preparePlaza, buildPlaza } from './plaza.js';
+import { prepareLatorre, buildLatorre, enLatorre } from './latorre.js';
+import { prepareAcceso, buildAcceso } from './acceso.js';
 import { world, graph, heightAt, surfaceAt, SURF, addSegment, collide, segs, nearestEdge, clamp, X0, Z0 } from './world.js';
 
 import { pieces } from './surface.js';
@@ -13,7 +22,8 @@ const lambert = pieces(new THREE.MeshLambertMaterial({ vertexColors: true })), m
 export const props = { group, lamps: [], houses: [] };
 const nightMat = pieces(new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0xffffff, emissiveIntensity: 0 }), { glass: true });
 const neonMat = [], tubeMat = [0xff4fa8, 0x46d8ff, 0xffb13c].map(c => new THREE.MeshBasicMaterial({ color: c })); tubeMat.forEach(m => { m.userData.c = m.color.clone(); });
-const glowMat = new THREE.MeshBasicMaterial({ color: 0xffc070, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -40 });
+// se suma al suelo antes de dibujar autos y personas (renderOrder 1 y 2), así no los mancha
+const glowMat = new THREE.MeshBasicMaterial({ color: 0xffc070, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -40 });
 const headMat = new THREE.MeshBasicMaterial({ color: 0x888880 });
 
 const WALLS = [0xd9c7a3, 0xe8dcc4, 0xc98f6b, 0x9fb8b5, 0xd8a24f, 0xb8664a, 0x8fa7bf, 0xcfd3cc, 0xe3b7a0, 0xa7b98a, 0xf0e6d2, 0x6f94a8, 0xc7b299];
@@ -55,14 +65,13 @@ function buildHouses() {
     return true;
   };
   const lots = [];
-  const paseo = (() => { const a = { x: -168, z: -853.2 }, b = { x: -58, z: -871.2 }, len = Math.hypot(b.x - a.x, b.z - a.z); return { a, b, len, dx: (b.x - a.x) / len, dz: (b.z - a.z) / len, width: 8, cls: 'tertiary', name: 'Paseo', side: -1 }; })(); // casas frente a la plaza
-  for (const e of [...graph.edges, paseo]) {
+  for (const e of graph.edges) {
     if (!['residential', 'living_street', 'tertiary', 'secondary', 'unclassified'].includes(e.cls)) continue;
     const mx = (e.a.x + e.b.x) / 2, mz = (e.a.z + e.b.z) / 2;
     if (mx < -1150 || mx > 960 || mz > 30 || (!e.name && e.cls !== 'residential')) continue;
     if ((e.cls === 'secondary' || e.cls === 'tertiary') && (mz > -560 || mx > 720)) continue;
     const main = e.cls === 'secondary' || e.cls === 'tertiary';
-    for (const side of e.side ? [e.side] : [1, -1]) {
+    for (const side of [1, -1]) {
       const rx = -e.dz * side, rz = e.dx * side, h = Math.atan2(-rx, -rz);
       for (let s = 9; s < e.len - 7;) {
         const w = 7 + R() * 4.5, d = 7.5 + R() * 4, setback = main ? 2.9 : 3.6 + R() * 1.6;
@@ -143,22 +152,24 @@ function house(c, x, z, h, w, d, main, setback, R, signs) {
 const DISH = new THREE.SphereGeometry(.42, 14, 5, 0, 6.2832, 0, .75).translate(0, -.42, 0).scale(1, -1, 1);
 
 /** Postes de hormigón al otro lado de la calle, con tendido y empalmes a las casas */
+const OWN = /Lord Cochrane|Francisco Antonio Pinto|Manuel Rodr/; // calles con postes propios
 function buildCables() {
   const R = rng(51), b = new Builder(), P = [], wire = (a, c, sag, n = 9) => { for (let i = 0; i < n; i++) for (const t of [i / n, (i + 1) / n]) P.push(a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (c[2] - a[2]) * t); };
   const cell = new Map(), key = (x, z) => Math.floor(x / 25) + ',' + Math.floor(z / 25); for (const h of props.houses) if (h.front) { const k = key(...h.front); if (!cell.has(k)) cell.set(k, []); cell.get(k).push(h); }
   const put = [];
   for (const e of graph.edges) {
-    if (!['residential', 'living_street', 'tertiary', 'unclassified'].includes(e.cls) || e.len < 34 || !e.name) continue; const mx = (e.a.x + e.b.x) / 2, mz = (e.a.z + e.b.z) / 2; if (mx < -1150 || mx > 960 || mz > 30) continue;
+    if (!['residential', 'living_street', 'tertiary', 'unclassified'].includes(e.cls) || e.len < 34 || !e.name || OWN.test(e.name)) continue; const mx = (e.a.x + e.b.x) / 2, mz = (e.a.z + e.b.z) / 2; if (mx < -1150 || mx > 960 || mz > 30) continue;
     const side = (e.a.id + e.b.id) % 2 ? -1 : 1, n = Math.max(2, Math.round(e.len / 34) + 1); let last = null;
     for (let k = 0; k < n; k++) {
       const s = 6 + (e.len - 12) * k / (n - 1), o = e.width / 2 + .95, x = e.a.x + e.dx * s - e.dz * side * o, z = e.a.z + e.dz * s + e.dx * side * o, S = surfaceAt(x, z), y = heightAt(x, z);
-      if (S === SURF.road || S === SURF.sea || collide(x, z, .35, y).hit || put.some(q => Math.hypot(q[0] - x, q[1] - z) < 7)) { last = null; continue; }
+      if (S === SURF.road || S === SURF.sea || propio(x, z) || enLatorre(x, z) || enCostanera(x, z) || collide(x, z, .35, y).hit || put.some(q => Math.hypot(q[0] - x, q[1] - z) < 7)) { last = null; continue; }
       put.push([x, z]); b.frame(x, y, z, Math.atan2(-e.dz, e.dx) + Math.PI / 2).mat(5).cyl(0, -.4, 0, .17, 8.6, 0x9c978c, .1, 8).mat(4).box(0, 7.55, 0, 1.7, .12, .1, 0x5a4632).mat(0); for (const q of [-.75, 0, .75]) b.cyl(q, 7.67, 0, .045, .16, 0x6a3a2c, .03, 6);
       if (R() < .16) b.cyl(.42, 5.6, 0, .27, .85, 0x8d9396, .27, 12).cyl(.42, 6.45, 0, .05, .2, 0x6a3a2c, .04, 6).box(.2, 5.8, 0, .3, .08, .1, 0x55595c);
       addSegment(x - .08, z, x + .08, z, y - 1, y + 8, .12); const W = [-.75, 0, .75, .15].map((q, i) => [x - e.dz * q, y + (i === 3 ? 5.9 : 7.84), z + e.dx * q]); if (last) W.forEach((w, i) => wire(last[i], w, i === 3 ? .75 : .45)); last = W;
       let c = 0; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const h of cell.get(key(x + i * 25, z + j * 25)) || []) { const d = Math.hypot(h.front[0] - x, h.front[1] - z); if (d < 19 && c < 3 && !h.wired) { h.wired = true; c++; wire(W[3], [h.front[0], h.top - .25, h.front[1]], .35, 6); } }
     }
   }
+  for (const [a, c, s] of WIRES) wire(a, c, s);
   const m = new THREE.Mesh(b.build(), lambert); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m);
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
   const lm = new THREE.LineBasicMaterial({ color: 0x0c0c0e, transparent: true, depthWrite: false }); lm.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vD;').replace('#include <project_vertex>', '#include <project_vertex>\nvD = -mvPosition.z;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vD;').replace('#include <opaque_fragment>', 'diffuseColor.a *= clamp(16. / vD, .0, 1.) * smoothstep(170., 90., vD);\n#include <opaque_fragment>'); };
@@ -186,7 +197,7 @@ function buildTrees() {
   for (const [list, geo, base] of [[A, palm, 1.05], [B, bush, .95]]) {
     const im = new THREE.InstancedMesh(geo.build(), Object.assign(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), { defines: { HOJA: 1 } }), list.length), o = new THREE.Object3D();
     list.forEach(([x, z, s], i) => { o.position.set(x, heightAt(x, z) - .1, z); o.rotation.y = R() * 6.28; o.scale.setScalar(base * clamp(s || 1, .7, 1.5) * (.85 + R() * .35)); o.updateMatrix(); im.setMatrixAt(i, o.matrix); addSegment(x - .1, z, x + .1, z, o.position.y - 1, o.position.y + 4, .15); });
-    im.castShadow = im.receiveShadow = true; group.add(im);
+    im.castShadow = im.receiveShadow = im.userData.arbol = true; group.add(im);
   }
 }
 
@@ -194,11 +205,11 @@ let poles, heads, pools; const O = new THREE.Object3D();
 function buildLamps() {
   const L = props.lamps;
   for (const e of graph.edges) {
-    if (['service', 'secondary_link', 'tertiary_link'].includes(e.cls) || e.len < 18) continue;
+    if (['service', 'secondary_link', 'tertiary_link'].includes(e.cls) || e.len < 18 || /Lord Cochrane|Manuel Rodr/.test(e.name) || (/Antonio Pinto/.test(e.name) && e.a.z < -960)) continue;
     const n = Math.max(1, Math.round(e.len / 38)), side = (e.a.id + e.b.id) % 2 ? 1 : -1;
     for (let k = 0; k < n; k++) {
       const s = (k + .5) / n * e.len, o = e.width / 2 + .7, x = e.a.x + e.dx * s - e.dz * side * o, z = e.a.z + e.dz * s + e.dx * side * o;
-      if (surfaceAt(x, z) === SURF.road || surfaceAt(x, z) === SURF.sea || Math.abs(x) > 2250) continue;
+      if (surfaceAt(x, z) === SURF.road || surfaceAt(x, z) === SURF.sea || Math.abs(x) > 2250 || propio(x, z) || enLatorre(x, z) || enCostanera(x, z)) continue;
       L.push({ x, z, y: heightAt(x, z), h: Math.atan2(e.dz * side, -e.dx * side), fall: 0, dir: 0, i: L.length });
     }
   }
@@ -206,7 +217,7 @@ function buildLamps() {
   const hd = new THREE.BoxGeometry(.2, .04, .5).translate(0, 6.1, 1.5), pg = new THREE.CircleGeometry(6.5, 20).rotateX(-Math.PI / 2);
   const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(.5, '#555'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   glowMat.map = new THREE.CanvasTexture(c);
-  poles = new THREE.InstancedMesh(p.build(), lambert, L.length); heads = new THREE.InstancedMesh(hd, headMat, L.length); pools = new THREE.InstancedMesh(pg, glowMat, L.length); pools.renderOrder = 2;
+  poles = new THREE.InstancedMesh(p.build(), lambert, L.length); heads = new THREE.InstancedMesh(hd, headMat, L.length); pools = new THREE.InstancedMesh(pg, glowMat, L.length); pools.renderOrder = 1;
   for (const l of L) addLight(l.x + Math.sin(l.h) * 1.5, l.y + 5.95, l.z + Math.cos(l.h) * 1.5, 0xffb060, 62, 1, () => !l.fall);
   L.forEach(setLamp); poles.castShadow = true; group.add(poles, heads, pools);
 }
@@ -261,10 +272,10 @@ function buildBoats() {
   put(ship(0x1f3f5c), 520, -2150, 1.2, 1); put(ship(0x2e5a48), -900, -2500, .7, 1); put(ship(0x5a2f2a), 1500, -2700, 1.9, 1);
 }
 
-export function buildProps() { prepareLandmarks(world.data.trees, props.lamps); prepareHeritage(world.data.trees); props.lamps.forEach((l, i) => { l.i = i; }); group.add(buildLandmarks(nightMat), buildHeritage(nightMat)); buildHouses(); props.houses.push({ P: townhallPlan() }, ...heritagePlans().map(P => ({ P }))); buildTrees(); buildLamps(); buildCables(); buildSigns(); buildBoats(); return group; }
+export function buildProps() { prepareLandmarks(world.data.trees, props.lamps); prepareBarrio(world.data.trees); prepareBulevar(world.data.trees); prepareAndalican(world.data.trees); prepareLatorre(world.data.trees); preparePlaza(world.data.trees); prepareCostanera(world.data.trees); prepareTenencia(); prepareHeritage(world.data.trees); prepareAcceso(world.data.trees); props.lamps.forEach((l, i) => { l.i = i; }); group.add(buildLandmarks(nightMat), buildHeritage(nightMat), buildBarrio(nightMat, [...CELLS2, ...CELLS3, ...CELLS4], (g, n) => { buildBulevar(g, n); buildAndalican(g, n); buildLatorre(g, n, surfaceAt); buildPlaza(g, n); buildCostanera(g, n); buildTenencia(g, n); })); buildHouses(); props.houses.push({ P: townhallPlan() }, ...heritagePlans().map(P => ({ P }))); buildTrees(); buildLamps(); buildCables(); buildSigns(); group.add(buildAcceso(headMat)); buildBoats(); return group; }
 let T = 0;
 export function updateProps(dt, night) {
-  T += dt; nightMat.emissiveIntensity = night * 1.25; glowMat.opacity = night * .26;
+  T += dt; updateAndalican(T); nightMat.emissiveIntensity = night * 1.25; glowMat.opacity = night * .26;
   neonMat.forEach((m, i) => { const bad = i % 3 === 1 && Math.sin(T * 1.3 + i) > .8 && Math.sin(T * 47) > -.2; m.color.setScalar((.55 + night * .95) * (bad ? .25 : 1)); }); for (const m of tubeMat) m.color.copy(m.userData.c).multiplyScalar(.45 + night * 1.5); pools.visible = night > .02;
   headMat.color.setRGB(.5 + night * 3.5, .5 + night * 2.4, .48 + night * 1.2);
   for (const l of falling) { l.fall = Math.min(1, l.fall * (1 + dt * 6) + dt * .4); setLamp(l); if (l.fall >= 1) falling.delete(l); }

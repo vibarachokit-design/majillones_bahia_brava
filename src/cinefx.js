@@ -3,6 +3,7 @@ import { sky, sun, hor } from './sky.js';
 import { clamp } from './world.js';
 import { U, NOISE } from './surface.js';
 import { lights, N } from './lights.js';
+import { LIGERO, MINIMO, SOMBRA, turnoSombra, finSombra } from './movil.js';
 
 // Efectos traídos del recorrido 3D de Kelar: luz de borde, sombras que se difuminan con la distancia,
 // sombra de detalle cerca de la cámara, niebla con rayos de sol y reflejo del mar.
@@ -26,7 +27,7 @@ swap('shadowmap_pars_fragment', 'float getShadow( sampler2DShadow shadowMap,', /
     return s / 12.;
   }
   float getShadow( sampler2DShadow shadowMap,`);
-swap('shadowmap_pars_fragment', 'vec2 texelSize = vec2( 1.0 ) / shadowMapSize;', `if ( shadowRadius > 90. ) return mix( 1., softShadow( shadowMap, shadowMapSize, shadowRadius - 100., shadowCoord.xyz ), shadowIntensity );
+swap('shadowmap_pars_fragment', 'vec2 texelSize = vec2( 1.0 ) / shadowMapSize;', MINIMO ? 'return mix( 1., texture( shadowMap, shadowCoord.xyz ), shadowIntensity ); vec2 texelSize = vec2( 1.0 ) / shadowMapSize;' : `if ( shadowRadius > 90. ) return mix( 1., softShadow( shadowMap, shadowMapSize, shadowRadius - 100., shadowCoord.xyz ), shadowIntensity );
 				vec2 texelSize = vec2( 1.0 ) / shadowMapSize;`);
 swap('lights_pars_begin', 'uniform bool receiveShadow;', 'uniform bool receiveShadow;\nfloat gSun = 1.; // cuánto sol llega a este punto (lo usan la luz de borde y la luz a contraluz)');
 const DL = 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
@@ -36,8 +37,8 @@ swap('lights_fragment_begin', DL, `
 			vec3 nc = vDirectionalShadowCoord[ 1 ].xyz;
 			float nk = smoothstep( .5, .46, max( abs( nc.x - .5 ), abs( nc.y - .5 ) ) ), sN = 1., sF = 1.;
 			if ( nk > 0. ) sN = getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, 1., directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] );
-			if ( nk < 1. ) sF = getShadow( directionalShadowMap[ 0 ], directionalLightShadow.shadowMapSize, 1., directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ 0 ] );
-			gSun = mix( sF, sN, nk );
+			${LIGERO ? '' : 'if ( nk < 1. )'} sF = getShadow( directionalShadowMap[ 0 ], directionalLightShadow.shadowMapSize, 1., directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ 0 ] );
+			gSun = ${LIGERO ? 'sF * mix( 1., sN, nk )' : 'mix( sF, sN, nk )'};
 			directLight.color *= gSun;
 		}
 		#else
@@ -65,25 +66,29 @@ export class SunShadows {
     this.sun = sun; this.n = 0;
     const l = this.near = new THREE.DirectionalLight(0xffffff, 0); // no alumbra: solo aporta su mapa de sombras
     l.castShadow = true; l.visible = false;
-    l.shadow.mapSize.set(4096, 4096);
+    l.shadow.mapSize.set(SOMBRA.cerca, SOMBRA.cerca);
     Object.assign(l.shadow.camera, { left: -NEAR, right: NEAR, top: NEAR, bottom: -NEAR, near: 10, far: 900 });
-    l.shadow.bias = -0.00006; l.shadow.normalBias = 0.05;
+    l.shadow.bias = MINIMO ? -.0004 : -0.00006; l.shadow.normalBias = MINIMO ? .12 : 0.05;
     scene.add(l, l.target);
     this.f = new THREE.Vector3(); this.m = new THREE.Matrix4(); this.q = new THREE.Vector3(); this.c = new THREE.Vector3();
   }
   set(on) { this.on = on; this.near.visible = on; this.sun.shadow.autoUpdate = !on; this.sun.shadow.needsUpdate = true; this.soft(on); }
-  soft(on) { this.near.shadow.radius = on ? 100 + 4096 / (2 * NEAR) : 1.5; this.sun.shadow.radius = on ? 100 + 4096 / 660 : 1; }
+  soft(on) { this.near.shadow.radius = on ? 100 + SOMBRA.cerca / (2 * NEAR) : 1.5; this.sun.shadow.radius = on ? 100 + SOMBRA.lejos / (2 * SOMBRA.radio) : 1; }
   // center: a qué se mira; se avanza a pasos de un téxel para que el borde no tiemble
   update(center, off) {
     if (!this.on) return;
     // La sombra general se rehace cada tanto: lo que se mueve cerca ya está en la de detalle
-    if (this.n++ % 20 === 0) this.sun.shadow.needsUpdate = true;
-    const { m, q, c, near } = this, t = 2 * NEAR / 4096;
+    // En celulares lo fijo solo va en la general, que se rehace al avanzar; ese cuadro no se rehace la de detalle
+    if (LIGERO) { this.n++; const g = this.n < 4 || this.n % 240 === 0 || Math.hypot(center.x - this.gx, center.z - this.gz) > 45; if (g) { this.gx = center.x; this.gz = center.z; this.sun.shadow.needsUpdate = true; } this.near.shadow.autoUpdate = !g && (!MINIMO || this.n % 2 === 0); // en el nivel mínimo, un cuadro por medio
+      turnoSombra(this.near.parent, g); if (g) return; }
+    else if (this.n++ % 20 === 0) this.sun.shadow.needsUpdate = true;
+    const { m, q, c, near } = this, t = 2 * NEAR / SOMBRA.cerca;
     m.lookAt(off, q.set(0, 0, 0), THREE.Object3D.DEFAULT_UP);
     c.copy(center).applyMatrix4(this.inv ? this.inv.copy(m).transpose() : (this.inv = m.clone().transpose()));
     c.x = Math.round(c.x / t) * t; c.y = Math.round(c.y / t) * t; c.applyMatrix4(m);
     near.target.position.copy(c); near.position.copy(c).add(off);
   }
+  fin() { if (LIGERO) finSombra(); }
 }
 
 // ---------- Niebla con rayos de sol ----------
@@ -160,8 +165,8 @@ export class AirPass {
   setSize(w, h) { this.rt.setSize(Math.ceil(w / 2), Math.ceil(h / 2)); this.mix.uniforms.px.value.set(2 / w, 2 / h); }
   light() {
     // Más bruma con el sol bajo y con camanchaca; de día alto casi no se nota
-    const u = this.u, gold = clamp(1.25 - sky.sunDir.y * 2, 0, 1); u.sun.value.copy(sky.sunDir); u.dens.value = .0002 + .0014 * gold * (1 - sky.night) + .003 * sky.fog + .0016 * sky.rain; u.halo.value = .0016 * (.4 + sky.fog * 1.6 + sky.rain * 1.1);
-    u.sunC.value.copy(sun.color).multiplyScalar(sun.intensity * .3); u.amb.value.copy(hor).multiplyScalar(.6);
+    const u = this.u, gold = clamp(1.25 - sky.sunDir.y * 2, 0, 1); u.sun.value.copy(sky.sunDir); u.dens.value = .0002 + .0021 * gold * (1 - sky.night) + .003 * sky.fog + .0016 * sky.rain; u.halo.value = .0016 * (.4 + sky.fog * 1.6 + sky.rain * 1.1);
+    u.sunC.value.copy(sun.color).multiplyScalar(sun.intensity * (.3 + .1 * sky.gold)); u.amb.value.copy(hor).multiplyScalar(.6);
   }
   follow(camera, shadow, base, t) {
     const u = this.u; this.on = !!shadow.map && this.steps > 0;

@@ -5,8 +5,8 @@ import { heightAt, surfaceAt, addSegment, paintSurface, SURF } from './world.js'
 import { canvasTex, flag, flagTexture, ground, noiseDots, inside, landMat as mat } from './landmarks.js';
 
 /** Eje local de un sitio: +z sale de la fachada, +x va a la derecha de quien la mira */
-const site = (x, z, h) => { const c = Math.cos(h), s = Math.sin(h); return { x, z, h, p: (a, b) => [x + a * c + b * s, z - a * s + b * c], F: 0, lo: 0 }; };
-const CAP = site(-504, -1014.6, 1.711), MUS = site(-487.6, -889.3, 1.6946), IGL = site(428.75, -935.7, -2.973), EST = site(-333.6, -700.6, 2.9687), CAS = site(-310.04, -811.76, -2.99), LOC = site(-333.9, -806, -2.991);
+export function site(x, z, h) { const c = Math.cos(h), s = Math.sin(h); return { x, z, h, p: (a, b) => [x + a * c + b * s, z - a * s + b * c], F: 0, lo: 0 }; } // function: barrio.js la usa antes de que este módulo termine de cargar
+export const CAP = site(-504, -1014.6, 1.711), MUS = site(-487.6, -889.3, 1.6946), IGL = site(428.75, -935.7, -2.973), EST = site(-333.6, -700.6, 2.9687), CAS = site(-361.2, -802.6, -2.979), LOC = site(-333.9, -806, -2.991);
 const PLAN = {
   CAP: [[17.1, -19.5], [9.3, -19.5], [9.3, -17.3], [0, -17.3], [0, -14], [-4.4, -14], [-4.4, -5.5], [0, -5.5], [0, 0], [12.2, 0], [12.2, -8.9], [17.1, -8.9]],
   MUS: [[0, 0], [6.7, 0], [6.7, -4.8], [17.7, -4.8], [17.7, 0], [24.3, 0], [24.3, -38.4], [0, -38.4]], COURT: [[6.7, -19], [17.7, -19], [17.7, -32.5], [6.7, -32.5]],
@@ -37,7 +37,8 @@ function solid(S, P, top) { P.forEach((a, i) => addSegment(...S.p(...a), ...S.p(
 const block = (S, x0, z0, x1, z1, top, th = .1) => addSegment(...S.p(x0, z0), ...S.p(x1, z1), S.F + S.lo, S.F + top, th);
 
 export function prepareHeritage(trees, lamps) {
-  level(CAP, [PLAN.CAP], .35); solid(CAP, PLAN.CAP, 8); block(CAP, 8.2, 5, 9.2, 5, 1.8, .4);
+  level(CAP, [PLAN.CAP], .35); { const d = 5.2 - CAP.F; CAP.F += d; CAP.lo -= d; } // piso a la altura de la explanada
+  solid(CAP, PLAN.CAP, 8); block(CAP, 8.2, 5, 9.2, 5, 1.8, .4);
   level(MUS, [PLAN.MUS], .3); solid(MUS, PLAN.MUS, 5); solid(MUS, PLAN.COURT, 5); block(MUS, 6.7, -.1, 11, -.1, 1); block(MUS, 13.2, -.1, 17.7, -.1, 1);
   level(IGL, [PLAN.IGL, PLAN.CURA], .3); solid(IGL, PLAN.IGL, 9); solid(IGL, PLAN.CURA, 4);
   level(EST, [PLAN.EST], .05); solid(EST, PLAN.EST, 5.2); for (let x = -17; x <= 18; x += 5) block(EST, x - .05, -12, x + .05, -12, 3);
@@ -45,16 +46,16 @@ export function prepareHeritage(trees, lamps) {
   for (const [a, b, c, d] of CASFENCE) block(CAS, a, b, c, d, 1.4);
   for (const x of [-1.2, 1.2]) addSegment(...LOC.p(x, -4.6), ...LOC.p(x, 4.8), 8, 14.5, .25); for (const z of [-4.8, 5]) addSegment(...LOC.p(-1.2, z), ...LOC.p(1.2, z), 8, 14.5, .25);
   const pad = [LOC.p(-4, -13), LOC.p(4, -13), LOC.p(4, 11), LOC.p(-4, 11)]; paintSurface(p => inside(pad, p[0], p[1]), pad, SURF.path);
-  trees.push([...LOC.p(3, -8), 1], [...LOC.p(-3, -9.5), 1], [...LOC.p(-3, 9.5), .9], [...LOC.p(2.6, 10), 1.1], [...MUS.p(15.4, -2.4), 1.2]);
+  trees.push([...MUS.p(15.4, -2.4), 1.2]);
   // paseo Andalicán: tramos del bandejón que no cruzan calles
   let from = null; for (let s = 0; s <= PASEO.len; s++) { const ok = [-3, 0, 3].every(q => surfaceAt(...pa(s + q)) !== SURF.road); if (ok && from === null) from = s; if ((!ok || s === PASEO.len) && from !== null) { if (s - from > 14) runs.push([from, s - 1]); from = null; } }
   let n = 0; for (const [a, b] of runs) { const P = [pa(a, -2.1), pa(b, -2.1), pa(b, 2.1), pa(a, 2.1)]; paintSurface(p => inside(P, p[0], p[1]), P, SURF.path);
     for (let s = a + 4; s < b - 3; s += 10) { const k = n++ % 4, kind = k % 2 ? 'palm' : k === 2 && n % 8 > 4 ? 'play' : 'bird'; items.push({ s, kind, n }); const [x, z] = pa(s); if (kind === 'bird') addSegment(x - .1, z, x + .1, z, heightAt(x, z) - 2, heightAt(x, z) + 1.6, .5); else if (kind === 'palm') trees.push([x, z, .85]); else addSegment(...pa(s - 1.4), ...pa(s + 1.4), heightAt(x, z) - 2, heightAt(x, z) + 1, .15); } }
 }
-const CASFENCE = [[-9, 9, 3.2, 9], [5.6, 9, 9, 9], [9, 9, 9, -9]];
+const CASFENCE = [[-9, 9, 3.2, 9], [5.6, 9, 9, 9], [-9, 9, -9, -9]];
 
 // ---------- piezas de arquitectura en ejes locales ----------
-class Arch {
+export class Arch {
   constructor(S, night) { this.S = S; this.b = new Builder().frame(S.x, S.F, S.z, S.h); this.g = new Builder().frame(S.x, S.F, S.z, S.h); this.night = night; }
   /** Muros de una planta; devuelve cada cara con funciones para colgarle cosas (off crece hacia la derecha vista desde afuera) */
   walls(P, y0, y1, col, { gap = .2, low = null, corner = null } = {}) {
@@ -95,9 +96,21 @@ class Arch {
   sign(group, x, y, z, w, h, txt, bg, fg, font = '700 64px Arial', turn = 0) { const t = canvasTex(Math.round(128 * w / h), 128, (c, W = Math.round(128 * w / h)) => { c.fillStyle = bg; c.fillRect(0, 0, W, 128); c.strokeStyle = fg; c.lineWidth = 6; c.strokeRect(6, 6, W - 12, 116); c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = font; c.fillText(txt, W / 2, 68, W - 28); }), m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map: t })), [X, Z] = this.S.p(x, z); m.position.set(X, this.S.F + y, Z); m.rotation.y = this.S.h + turn; group.add(m); }
 }
 
+/** Fachada sur de la Capitanía: segundo frontón, entramado y ventanas (foto desde Francisco Antonio Pinto) */
+function southGable(a, group, night, W, R, T, E) {
+  a.gable(-4.4, 5, -14, -5.5, E, 3, T, 'x', .75, W);
+  const [x, z] = CAP.p(-4.4, -9.75), S = site(x, z, CAP.h - Math.PI / 2); S.F = CAP.F; S.lo = CAP.lo; const g = new Arch(S, night), b = g.b, f = g.walls([[-4.25, -.1], [4.25, -.1], [4.25, 0], [-4.25, 0]], 0, E, W, { gap: 0, low: 0x8d857a, corner: R }), q = f.find((_, i) => i === 2);
+  g.verge(0, 4.95, E - .5, 3.5, .8, R, { lace: 0xf1ece2 }); b.geo(new THREE.CylinderGeometry(1.15, 1.15, .08, 22, 1, false, Math.PI / 2, Math.PI).rotateX(Math.PI / 2), 0x2b2320, new THREE.Matrix4().makeTranslation(0, E + .3, .06)).geo(new THREE.TorusGeometry(1.2, .08, 6, 20, Math.PI), R, new THREE.Matrix4().makeTranslation(0, E + .3, .08)).box(0, E + .22, .08, 2.7, .12, .1, R);
+  for (const y of [3.85, 4.35, 6.75, 7.5]) q.put(0, y, 8.5, .14, R, .07); for (let k = -4; k < 5; k++) for (const s of [-1, 1]) q.put(k * .9, 7.08, 1.05, .06, R, .08); for (const u of [-2.6, 2.6, -1.35, 1.35]) q.put(u, 3.9, .13, 3.6, R, .08); for (const s of [-1, 1]) b.box(s * 3.35, 4.5, .08, .1, 2.6, .06, R, 0, 0, s * .32);
+  for (const u of [-.65, .65]) g.win(q, u, 4.55, .95, 2, R); for (const u of [-2.4, 2.4]) g.win(q, u, .9, 1, 2, R); for (let k = 0; k < 9; k++) for (const u of [-4.1, 4.1]) q.put(u, .1 + k * .4, k % 2 ? .3 : .46, .36, R, .1);
+  for (const s of [-1, 1]) for (const u of [1.4, 3.4]) b.box(s * u, E - .35 + (4.25 - u) * .62, .4, .12, .12, .85, 0xf1ece2, 0, -.5); g.done(group);
+  // paño del cuerpo principal que da al sur
+  const [x2, z2] = CAP.p(0, -2.75), S2 = site(x2, z2, CAP.h - Math.PI / 2); S2.F = CAP.F; S2.lo = CAP.lo; const m = new Arch(S2, night), n = m.walls([[-2.75, -.1], [2.75, -.1], [2.75, 0], [-2.75, 0]], 0, E, W, { gap: 0, corner: R })[2];
+  for (const y of [3.85, 4.35, 6.75, 7.5]) n.put(0, y, 5.5, .14, R, .07); n.put(.7, 4.4, .12, 3.2, R, .07); m.win(n, -1.3, 4.6, 1, 1.9, R); m.win(n, -1.3, .9, 1.4, 1.8, R); m.done(group);
+}
 function capitania(group, night) {
-  const a = new Arch(CAP, night), b = a.b, W = 0xf1ece2, R = 0xa3524e, T = 0xc98468, E = 7.7, f = a.walls(PLAN.CAP, 0, E, W, { gap: 0, low: 0x8d857a, corner: R }), front = f[8], wing = f[6];
-  a.hip(0, 12.2, -17.3, 0, E, 2.8, T, .7); a.hip(9.3, 17.1, -19.5, -8.9, E, 2, T); a.hip(-4.4, .4, -14, -5.5, E - .5, 1.5, T);
+  const a = new Arch(CAP, night), b = a.b, W = 0xf1ece2, R = 0xa3524e, T = 0xa89a8c, E = 7.7, f = a.walls(PLAN.CAP, 0, E, W, { gap: 0, low: 0x8d857a, corner: R }), front = f[8], wing = f[6];
+  a.hip(0, 12.2, -17.3, 0, E, 2.8, T, .7); a.hip(9.3, 17.1, -19.5, -8.9, E, 2, T); southGable(a, group, night, W, R, T, E);
   // cuerpo saliente con frontón
   const bay = a.walls([[.1, -1], [.1, .75], [5.1, .75], [5.1, -1]], 0, E, W, { gap: 0, low: 0x8d857a, corner: R })[1]; a.gable(.1, 5.1, -8, .75, E, 2.7, T, 'z', .75, W); a.verge(2.6, 3.25, E - .8, 3.5, 1.5, R, { lace: 0xf1ece2 });
   b.geo(new THREE.CylinderGeometry(1, 1, .08, 20, 1, false, Math.PI / 2, Math.PI).rotateX(Math.PI / 2), 0x2b2320, new THREE.Matrix4().makeTranslation(2.6, E + .35, .8));
@@ -116,7 +129,7 @@ function capitania(group, night) {
   b.box(11.2, 9.4, -.9, 3.9, .22, 3.9, W); a.rail(9.35, .95, 13.05, .95, 9.6, .8, R, .45, true); a.rail(9.35, -2.75, 13.05, -2.75, 9.6, .8, R, .45, true); a.rail(9.35, -2.75, 9.35, .95, 9.6, .8, R, .45, true); a.rail(13.05, -2.75, 13.05, .95, 9.6, .8, R, .45, true);
   for (const x of [10.1, 12.3]) for (const z of [-2, .2]) b.box(x, 9.6, z, .5, 2.7, .5, W); b.box(11.2, 12.1, -.9, 3.1, .75, 3.1, W).geo(new THREE.SphereGeometry(1.25, 18, 9, 0, 7, 0, 1.571), 0xf6f3ea, new THREE.Matrix4().makeTranslation(11.2, 12.85, -.9)).cyl(11.2, 14, -.9, .03, 1.4, 0xd0d0cc, .02, 5);
   // mirador, mástil y busto
-  a.rail(4.2, -7.2, 8, -7.2, E + 2.7, .8, R, .45, true); a.rail(4.2, -10, 8, -10, E + 2.7, .8, R, .45, true); b.box(6.1, E + 2.55, -8.6, 4, .14, 3, W).cyl(6.1, E + 2.7, -8.6, .05, 3, 0xe4e4e0, .03, 6).box(6.1, E + 4.8, -8.6, 1.5, .25, .15, 0xf4f4f2, .6);
+  a.rail(4.2, -7.2, 8, -7.2, E + 2.7, .8, R, .45, true); a.rail(4.2, -10, 8, -10, E + 2.7, .8, R, .45, true); b.box(6.1, E + 2.55, -8.6, 4, .14, 3, W);
   const y5 = heightAt(...CAP.p(8.7, 5)) - CAP.F; b.box(8.7, y5 - .3, 5, 1.1, 1.8, .9, 0xeceae2).box(8.7, y5 + 1.5, 5, .7, .12, .6, 0xeceae2).cyl(8.7, y5 + 1.62, 5, .2, .34, 0x9a7b3c, .13, 8).geo(new THREE.SphereGeometry(.17, 10, 8), 0x9a7b3c, new THREE.Matrix4().makeTranslation(8.7, y5 + 2.1, 5)); a.sign(group, 8.7, y5 + 1, 5.47, .6, .26, 'PRAT', '#8a6a34', '#f3e2b4');
   const ym = heightAt(...CAP.p(7.2, 4.6)) - CAP.F; b.cyl(7.2, ym, 4.6, .05, 7.5, 0xf0f0ec, .035, 8).box(7.2, ym + 5.8, 4.6, 1.9, .06, .06, 0xf0f0ec); { const [x, z] = CAP.p(7.2, 4.6); flag(group, x, CAP.F + ym + 6.9, z, flagTexture(), 1.7); } a.done(group);
 }
@@ -154,17 +167,29 @@ function iglesia(group, night) {
 }
 
 function estacion(group, night) {
-  const a = new Arch(EST, night), b = a.b, V = 0x64806f, W = 0xf0eee6, H = 1.75, Y = 5; const s = a.walls(PLAN.EST, H, Y, V, { gap: 0, corner: V }), st = a.walls(PLAN.EST, 0, H, 0xd6d1c5, { gap: 0, low: 0x9a9286 });
-  for (const q of s) for (let x = -q.L / 2 + .1; x < q.L / 2; x += .32) q.put(x, H, .1, Y - H, 0x587363, .06, .04); // zinc acanalado
-  for (let k = 0; k < 40; k++) st[0].put(Math.sin(k * 7.7) * 18.3, .1 + (k * .37 % 1.3), .7 + k % 3 * .3, .3, [0xbdb6a8, 0xe4e0d6, 0x8e8779][k % 3], .055, .04); s[0].put(0, H - .08, 37.8, .16, W, .1, .14); s[0].put(0, Y - .22, 37.8, .22, W, .1, .1);
-  a.gable(-18.9, 18.9, -9, 0, Y, 1.3, 0xc7776a, 'x', .35, 0xb9b84e);
-  for (let i = 0; i < 9; i++) { const x = -17 + i * 4; if (Math.abs(x - 3) > 1.2) a.win(s[0], x, 2.3, 1.1, 1.75, W, { bars: 5 }); } a.door(s[0], 3, .05, 1.5, 3, W, 0xe4e6e4); for (let k = 0; k < 2; k++) b.box(3, -.2 - k * .16, .35 + k * .2, 2.1, .2, .7, 0xb9b4a8); a.sign(group, 3, 3.62, .22, 1.7, .4, 'ESTACION', '#15171a', '#f4f4f0');
+  const a = new Arch(EST, night), b = a.b, V = 0x9a9c84, V2 = 0x8b8e76, W = 0xf0eee6, H = 1.95, Y = 5.2, s = a.walls(PLAN.EST, H, Y, V, { gap: 0, corner: V2, k: 5 }), st = a.walls(PLAN.EST, 0, H, 0xe2ded2, { gap: 0, low: 0xb9b0a0, k: 5 });
+  for (const q of s) { for (let x = -q.L / 2 + .1; x < q.L / 2; x += .3) q.put(x, H, .1, Y - H, V2, .06, .04); for (let k = 0; k < q.L / 2.2; k++) q.put(-q.L / 2 + 1 + k * 2.2, H + .05, .5, .12 + (k * 37 % 5) * .09, 0x8d6a48, .065, .035); } // zinc acanalado con óxido al pie
+  // zócalo de mampostería encalada, con paños donde se ve el adobe
+  for (const [q, n] of [[st[0], 190], [st[1], 44]]) for (let k = 0; k < n; k++) q.put(Math.sin(k * 7.7) * (q.L / 2 - .5), .05 + (k * .371 % 1.6), .22 + k % 4 * .09, .13 + k % 3 * .05, [0xeae7dc, 0xd0cabb, 0xf1eee4, 0xc4bcaa][k % 4], .055, .05);
+  for (const [x, w] of [[-9.4, 3.4], [-4.8, 1.2], [15.6, 4.4]]) { st[0].put(x, 0, w, H - .12, 0x8a7356, .07, .06); for (let k = 0; k < w * 14; k++) st[0].put(x + Math.sin(k * 5.3) * (w / 2 - .15), .05 + (k * .29 % 1.6), .3, .2, [0x77624a, 0x9a8262, 0x6b5840][k % 3], .1, .06); } st[1].put(-3, 0, 2.6, H - .12, 0x8a7356, .07, .06);
+  s[0].put(0, H - .06, 37.8, .14, W, .1, .14); s[0].put(0, Y - .2, 37.8, .2, 0xd9d6c8, .12, .12); s[1].put(0, H - .06, 9, .14, 0xd9d6c8, .1, .12);
+  a.gable(-18.9, 18.9, -9, 0, Y, 1.55, 0xc98476, 'x', .35, V); for (const q of [-1, 1]) b.geo(new THREE.BoxGeometry(.12, .24, 4.95), W, new THREE.Matrix4().makeRotationX(q * Math.atan2(1.55, 4.5)).setPosition(19.28, Y + .72, -4.5 + q * 2.35)); for (const x of [-18.85, 18.85]) b.box(x, H, .06, .2, Y - H, .2, W);
+  // ventanas angostas con barrotes
+  for (const x of [-16.6, -12.6, -8.4, -6.2, -3.9, -1.7, .8, 9.2, 14.6]) a.win(s[0], x, 2.75, .85, 1.55, W, { bars: 5 });
+  // puerta de tablas en el zócalo y letrero
+  st[0].put(5.5, 0, 1.5, 2.1, 0x5a3a26, .08, .1); for (let k = 0; k < 6; k++) st[0].put(4.95 + k * .22, .04, .2, 2, [0x8a5636, 0x7d4c30, 0x935d3c][k % 3], .17, .04); for (const y of [.4, 1.5]) st[0].put(5.5, y, 1.3, .1, 0x6a4228, .21, .03); a.sign(group, 5.5, 2.32, .2, 1.3, .32, 'ESTACIÓN', '#e9e6da', '#22304a');
+  // nombre de la estación bajo el alero y mástil inclinado
+  a.sign(group, 11.4, 4.72, .16, 4.2, .52, 'MEJILLONES', '#9a9c84', '#f1e6c4', '900 66px Georgia'); b.geo(new THREE.CylinderGeometry(.3, .3, .08, 18).rotateX(Math.PI / 2), 0xe9dfb8, new THREE.Matrix4().makeTranslation(13.95, 4.72, .16)).geo(new THREE.CylinderGeometry(.2, .2, .1, 18).rotateX(Math.PI / 2), V2, new THREE.Matrix4().makeTranslation(13.95, 4.72, .17));
+  b.geo(new THREE.CylinderGeometry(.045, .06, 4.6, 7), 0xe9e9e4, new THREE.Matrix4().makeRotationX(.42).setPosition(9.3, 5.1, 1.1)); { const [x, z] = EST.p(9.3, 2.05); flag(group, x, EST.F + 6.5, z, flagTexture(), 1.6); }
+  // hastial poniente: puerta blanca, ventana tapiada, equipo de aire enjaulado y celosía
+  { const q = s[1]; a.door(q, 0, H + .06, 1.15, 2.4, W, 0xe9e7df); q.put(2.7, H + .95, 1.25, 1.5, W, .1, .08); q.put(2.7, H + 1.03, 1.05, 1.34, 0xdedbd0, .16, .03); q.put(-2.5, H + 2.05, 1.3, .8, 0x6a6458, .5, .8); for (let k = 0; k < 6; k++) q.put(-3.05 + k * .22, H + 2, .03, .9, 0x3f3a34, .95, .03); q.put(-2.5, H + 2.95, 1.6, .06, 0x5f5a50, .5, 1.1); q.put(0, Y + .6, .8, .55, 0x55594a, .1, .05); for (let k = 0; k < 4; k++) q.put(0, Y + .66 + k * .13, .74, .05, 0x8a9272, .14, .03); }
+  // anexo bajo del oriente
+  b.mat(5).box(-20.9, -.6, -3.4, 4, H + .6, 6.4, 0xd6d0c2).box(-20.9, H, -3.4, 3.9, 2.35, 6.3, V).mat(0).box(-20.9, H + 2.35, -3.4, 4.4, .14, 6.8, 0x9a958a); for (let k = 0; k < 13; k++) b.box(-22.7 + k * .3, H, -.23, .1, 2.35, .04, V2); b.box(-20.9, H + .8, -.2, .9, 1.1, .08, W).box(-20.9, H + .88, -.17, .74, .94, .08, 0x39454c);
   // andén posterior con pilares blancos
-  b.poly([[-18.9, 3.9, -9], [18.9, 3.9, -9], [18.9, 3.45, -12.3], [-18.9, 3.45, -12.3]], 0xb7b2a6).box(0, -.2, -10.7, 37.8, .22, 3.4, 0xa39b8b); for (let x = -17; x <= 18; x += 5) { b.box(x, 0, -12, .16, 3.5, .16, W); for (const q of [-.35, .35]) b.box(x + q, 3.1, -12, .75, .08, .08, W, 0, 0, Math.sign(q) * .7); } b.box(0, 3.3, -12, 37.8, .2, .12, W); for (let i = 0; i < 9; i++) { const x = -16 + i * 4; if (i % 3 === 1) a.door(s[2], x, 0, 1.2, 2.7, W, i === 4 ? 0x7a4a34 : 0xe4e6e4); else a.win(s[2], x, 1.2, 1, 1.7, W); }
-  for (const x of [-9, 6]) b.box(x, Y + .4, -4.5, .6, 2.6, .6, 0xc9b98c).box(x + .5, Y + 2.6, -4.5, 1.6, .55, .6, 0xc9b98c); // chimeneas en T
-  const mast = heightAt(...EST.p(0, .5)) - EST.F; b.box(6, 3.4, .55, .06, .06, 1, 0xd8d8d4).cyl(6, 2.4, 1, .035, 4.6, 0xe9e9e4, .025, 6); { const [x, z] = EST.p(6, 1); flag(group, x, EST.F + 6.4, z, flagTexture(), 1.5); }
-  // letrero de andén
-  for (const x of [15.5, 18]) b.box(x, Y, -.5, .1, 1.7, .1, 0x9aa0a2); a.sign(group, 16.75, 6.5, -.43, 3.2, .55, 'MEJILLONES', '#15171a', '#f4f4f0'); a.sign(group, 16.75, 6.5, -.57, 3.2, .55, 'MEJILLONES', '#15171a', '#f4f4f0', '700 64px Arial', Math.PI); a.done(group);
+  b.poly([[-18.9, 3.9, -9], [18.9, 3.9, -9], [18.9, 3.45, -12.3], [-18.9, 3.45, -12.3]], 0xb7b2a6).box(0, -.2, -10.7, 37.8, .22, 3.4, 0xa39b8b); for (let x = -17; x <= 18; x += 5) { b.box(x, 0, -12, .16, 3.5, .16, W); for (const q of [-.35, .35]) b.box(x + q, 3.1, -12, .75, .08, .08, W, 0, 0, Math.sign(q) * .7); } b.box(0, 3.3, -12, 37.8, .2, .12, W); for (let i = 0; i < 9; i++) { const x = -16 + i * 4; if (i % 3 === 1) a.door(st[2], x, 0, 1.2, 2.7, W, i === 4 ? 0x7a4a34 : 0xe4e6e4); else a.win(st[2], x, 1.2, 1, 1.7, W); }
+  // ductos de ventilación con codo
+  for (const [x, h] of [[1.6, 2.6], [10.2, .9]]) { b.box(x, Y + 1, -3.4, .62, h, .62, 0xc2a684); if (h > 1) b.box(x - .45, Y + 1 + h - .3, -3.4, 1.5, .62, .62, 0xc2a684).box(x - 1.05, Y + h - .05, -3.4, .62, .8, .62, 0xb39673); }
+  a.done(group);
 }
 
 function casona(group, night) {
@@ -196,7 +221,6 @@ function locomotora(group) {
   const m = new THREE.Mesh(b.build(), mat); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m);
   const t = canvasTex(320, 80, c => { c.clearRect(0, 0, 320, 80); c.fillStyle = '#f2f0e6'; c.font = '700 62px Georgia'; c.textBaseline = 'middle'; [...'FCAB'].forEach((q, i) => c.fillText(q, 20 + i * 78, 42)); }); for (const s of [-1, 1]) { const q = new THREE.Mesh(new THREE.PlaneGeometry(2.6, .65), new THREE.MeshLambertMaterial({ map: t, alphaTest: .4 })), [x, z] = LOC.p(s * 1.245, -.6); q.position.set(x, y + 1.9, z); q.rotation.y = LOC.h + s * Math.PI / 2; group.add(q); }
   const tex = canvasTex(320, 960, c => { c.fillStyle = '#a8644c'; c.fillRect(0, 0, 320, 960); c.strokeStyle = 'rgba(60,25,15,.3)'; for (let k = 0; k < 960; k += 16) { c.beginPath(); c.moveTo(0, k); c.lineTo(320, k); c.stroke(); } for (let k = 0; k < 320; k += 16) { c.beginPath(); c.moveTo(k, 0); c.lineTo(k, 960); c.stroke(); } c.fillStyle = '#8b9b86'; c.fillRect(80, 170, 160, 560); c.strokeStyle = 'rgba(40,60,45,.45)'; for (let j = 0; j < 36; j++) for (let i = 0; i < 9; i++) { const cx = 88 + i * 18 + (j % 2) * 9, cy = 178 + j * 15.6; if (cx > 236) continue; c.beginPath(); for (let k = 0; k < 7; k++) c.lineTo(cx + Math.sin(k * Math.PI / 3) * 10, cy + Math.cos(k * Math.PI / 3) * 10); c.stroke(); } c.strokeStyle = '#d9cdb8'; c.lineWidth = 6; c.strokeRect(80, 170, 160, 560); noiseDots(c, 320, 960, 900); });
-  group.add(ground([LOC.p(-4, -13), LOC.p(4, -13), LOC.p(4, 11), LOC.p(-4, 11)], new THREE.MeshLambertMaterial({ map: tex }), .06));
 }
 
 /** Cóndores propios del juego sobre los pedestales amarillos del paseo */

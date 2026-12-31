@@ -1,11 +1,21 @@
 // Tráfico, peatones y policía
-import { graph, nearestEdge, distanceField, heightAt, surfaceAt, SURF, collide, rayFree, clamp, wrapAngle } from './world.js';
+import { LIGERO, MINIMO } from './movil.js';
+import { world, graph, nearestEdge, distanceField, heightAt, surfaceAt, SURF, collide, rayFree, clamp, wrapAngle } from './world.js';
 import { Vehicle, collideVehicles } from './vehicles.js';
 import { Person } from './people.js';
 import { pick } from './geo.js';
+import { LOTS } from './barrio.js';
+import { semaforo, rodea } from './andalican.js';
+// vehículos de servicio que siempre esperan frente a su lugar: [lugar, tipo, metros por la calle]
+const SERVICIO = [['Hospital Comunitario', 'ambulancia', 0], ['Hospital Comunitario', 'ambulancia', 9], ['Cuartel General de Bomberos', 'bomba', 10], ['Primera Compañía', 'bomba', 0], ['Compañía de Bomberos n°3', 'bomba', 0], ['Corpesca', 'horquilla', 0], ['Corpesca', 'reparto', 12], ['Pesquera Guanaye', 'horquilla', 0], ['Pesquera Guanaye', 'reparto', 12], ['Pesquera Loa', 'reparto', 0], ['Muelle Pesquero', 'furgon', 0], ['Muelle Pesquero', 'camioneta', 9]];
+function servicio(G) {
+  for (const [n, t, m] of SERVICIO) { const p = world.data.places.find(q => q.name.startsWith(n)); if (!p) continue; const q = nearestEdge(p.x, p.z), e = q.e, s = Math.sign((p.x - q.x) * -e.dz + (p.z - q.z) * e.dx) || 1;
+    for (let k = 0; k < 24; k++) { const u = q.t + m + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 3; if (u < 7 || u > e.len - 7) continue; const o = s * (e.width / 2 + .2), x = e.a.x + e.dx * u - e.dz * o, z = e.a.z + e.dz * u + e.dx * o, y = heightAt(x, z) + .3; if ([-2, 0, 2].some(d => collide(x + e.dx * d, z + e.dz * d, 1.15, y).hit) || LOTS.some(l => Math.hypot(l[0] - x, l[1] - z) < 8) || Object.values(G.story.spots).some(l => Math.hypot(l.x - x, l.z - z) < 8)) continue; LOTS.push([x, z, Math.atan2(e.dx, e.dz), t]); break; } }
+}
+import { gente, aspecto, carabinero } from './gente.js';
 
 const LIMIT = { secondary: 15, tertiary: 13.5, residential: 9.5, living_street: 7, service: 6, unclassified: 13, secondary_link: 9, tertiary_link: 8 };
-const laneOff = (e, r) => !e.oneway ? e.width / 4 : e.lanes >= 2 ? e.width / 4 * (r ? 1 : -1) : 0;
+const laneOff = (e, r) => /Lord Cochrane/.test(e.name) ? -1.3 : /Manuel Rodr/.test(e.name) && e.oneway && e.len > 40 ? -.7 : !e.oneway ? e.width / 4 : e.lanes >= 2 ? e.width / 4 * (r ? 1 : -1) : 0;
 const canUse = o => o.dir > 0 || !o.e.oneway;
 function nextOut(node, from) { const l = node.out.filter(o => canUse(o) && o.e !== from); if (l.length) return pick(l); return node.out.find(o => o.e === from) || null; }
 const lanePoint = (e, dir, s, off, out) => { const dx = e.dx * dir, dz = e.dz * dir, a = dir > 0 ? e.a : e.b; out.x = a.x + dx * s - dz * off; out.z = a.z + dz * s + dx * off; return out; };
@@ -29,7 +39,7 @@ export class Navigator {
     if (d < 26) { v.node = null; return driveTo(v, this.x, this.z, speed, dt); }
     if (!v.node || v.navF !== f) { const q = nearestEdge(v.x, v.z); v.navF = f; if (q.e === f.hit.e) { v.node = null; return driveTo(v, f.hit.x, f.hit.z, speed, dt); } const da = f.dist[q.e.a.id] + q.t, db = f.dist[q.e.b.id] + q.e.len - q.t; v.node = da < db ? q.e.a : q.e.b; }
     if (Math.hypot(v.node.x - v.x, v.node.z - v.z) < 7 + Math.abs(v.speed) * .32) { let b = null, bd = f.dist[v.node.id]; for (const o of v.node.out) if (f.dist[o.to.id] < bd) { bd = f.dist[o.to.id]; b = o.to; } if (!b) return driveTo(v, f.hit.x, f.hit.z, speed, dt); v.node = b; }
-    driveTo(v, v.node.x, v.node.z, speed, dt);
+    const r = rodea(v); driveTo(v, r ? r.x : v.node.x, r ? r.z : v.node.z, speed, dt);
   }
   path(x, z) { // puntos desde (x, z) hasta el destino
     const f = this.f, out = [[x, z]]; if (!f) return out; const q = nearestEdge(x, z); out.push([q.x, q.z]);
@@ -42,19 +52,22 @@ export class City {
   constructor(G) { this.G = G; this.local = []; this.tick = 0; this.nav = new Navigator(); this.last = { x: 0, z: 0 }; this.lostFor = 0; this.copT = 0; this.navT = 0; }
   edgesNear() { const f = this.G.focus; this.local = graph.edges.filter(e => e.len > 14 && e.cls !== 'service' && Math.hypot((e.a.x + e.b.x) / 2 - f.x, (e.a.z + e.b.z) / 2 - f.z) < 250); }
   hiddenSpot(x, z, min) { const { focus: f, cam } = this.G, dx = x - f.x, dz = z - f.z, d = Math.hypot(dx, dz); if (d < min || d > 260) return false; return d > 150 || dx * Math.sin(cam.yaw) + dz * Math.cos(cam.yaw) < -10 || rayFree(cam.pos.x, cam.pos.y, cam.pos.z, x, heightAt(x, z) + 1, z) < 1; }
-  spot(min = 60, use) { for (let k = 0; k < 10 && this.local.length; k++) { const e = pick(this.local), dir = e.oneway ? 1 : Math.random() < .5 ? 1 : -1, s = 5 + Math.random() * (e.len - 10), off = use(e); lanePoint(e, dir, s, off, tp); if (this.hiddenSpot(tp.x, tp.z, min) && !this.G.vehicles.some(v => Math.hypot(v.x - tp.x, v.z - tp.z) < 9)) return { e, dir, s, off, x: tp.x, z: tp.z, h: Math.atan2(e.dx * dir, e.dz * dir) }; } return null; }
+  spot(min = 60, use, max = 260) { for (let k = 0; k < 10 && this.local.length; k++) { const e = pick(this.local), dir = e.oneway ? 1 : Math.random() < .5 ? 1 : -1, s = 5 + Math.random() * (e.len - 10), off = use(e); lanePoint(e, dir, s, off, tp); if (Math.hypot(tp.x - this.G.focus.x, tp.z - this.G.focus.z) < max && this.hiddenSpot(tp.x, tp.z, min) && !this.G.vehicles.some(v => Math.hypot(v.x - tp.x, v.z - tp.z) < 9)) return { e, dir, s, off, x: tp.x, z: tp.z, h: Math.atan2(e.dx * dir, e.dz * dir) }; } return null; }
   populate() {
     const G = this.G, near = v => Math.hypot(v.x - G.focus.x, v.z - G.focus.z), night = G.night > .5; this.edgesNear();
     for (const v of [...G.vehicles]) if (!v.keep && v !== G.car && near(v) > (v.driver === 'cop' ? 330 : 290)) G.removeVehicle(v);
     for (const p of [...G.people]) if (p !== G.player && !p.keep && (near(p) > 170 || (p.hp <= 0 && p.down <= .1))) G.people.splice(G.people.indexOf(p), 1);
-    const c = { ai: 0, park: 0 }; for (const v of G.vehicles) if (v.driver === 'ai') c.ai++; else if (!v.driver && !v.keep) c.park++;
-    const dense = clamp(this.local.length / 60, .15, 1);
+    const c = { ai: 0, park: 0 }; for (const v of G.vehicles) if (v.driver === 'ai') c.ai++; else if (!v.driver && !v.keep && !v.lot) c.park++;
+    const dense = clamp(this.local.length / 60, .15, 1) * (MINIMO ? .45 : LIGERO ? .6 : 1);
     for (let k = 0; k < 3; k++) {
-      if (c.ai < (night ? 12 : 23) * dense) { const q = this.spot(G.fresh ? 25 : 75, e => laneOff(e, Math.random() < .5)); if (q) { const big = q.e.width > 8, t = pick(['sedan', 'sedan', 'hatch', 'hatch', 'suv', 'camioneta', 'camioneta', 'colectivo', 'colectivo', ...(big ? ['micro', 'camion'] : []), ...(Math.random() < .12 ? ['policia', 'deportivo'] : [])]); const v = G.addVehicle(t, q.x, q.z, q.h); v.driver = 'ai'; v.nav = { e: q.e, dir: q.dir, s: q.s, r: q.off > 0, next: null }; v.vx = Math.sin(q.h) * 7; v.vz = Math.cos(q.h) * 7; c.ai++; } }
-      if (c.park < 15 * dense) { const q = this.spot(G.fresh ? 12 : 55, e => e.width / 2 + .3); if (q && ['residential', 'tertiary', 'secondary', 'living_street'].includes(q.e.cls) && !collide(q.x, q.z, 1.2, heightAt(q.x, q.z) + .3).hit) { G.addVehicle(pick(['sedan', 'hatch', 'suv', 'camioneta', 'hatch', 'sedan', ...(Math.random() < .1 ? ['deportivo'] : [])]), q.x, q.z, q.h); c.park++; } }
+      if (c.ai < (night ? 12 : 23) * dense) { const q = this.spot(G.fresh ? 25 : 75, e => laneOff(e, Math.random() < .5)); if (q) { const big = q.e.width > 8, t = pick(['sedan', 'sedan', 'hatch', 'hatch', 'suv', 'camioneta', 'camioneta', 'camioneta', 'colectivo', 'colectivo', 'clasico', 'station', 'furgon', 'reparto', ...(big ? ['micro', 'camion', 'reparto'] : []), ...(Math.random() < .12 ? ['policia', 'deportivo', 'ambulancia'] : [])]); const v = G.addVehicle(t, q.x, q.z, q.h); v.driver = 'ai'; v.nav = { e: q.e, dir: q.dir, s: q.s, r: q.off > 0, next: null }; v.vx = Math.sin(q.h) * 7; v.vz = Math.cos(q.h) * 7; c.ai++; } }
+      if (c.park < 15 * dense) { const q = this.spot(G.fresh ? 12 : 55, e => e.width / 2 + .3); if (q && ['residential', 'tertiary', 'secondary', 'living_street'].includes(q.e.cls) && !collide(q.x, q.z, 1.2, heightAt(q.x, q.z) + .3).hit) { G.addVehicle(pick(['sedan', 'hatch', 'suv', 'camioneta', 'hatch', 'sedan', 'clasico', 'station', 'furgon', ...(Math.random() < .1 ? ['deportivo'] : [])]), q.x, q.z, q.h); c.park++; } }
     }
+    // autos estacionados de siempre en el pasaje y la Capitanía
+    if (!this.serv && G.story) { this.serv = true; servicio(G); }
+    LOTS.forEach((q, i) => { const d = Math.hypot(q[0] - G.focus.x, q[1] - G.focus.z); if (d > 230 || (q.v && G.vehicles.includes(q.v)) || !(G.fresh || this.hiddenSpot(q[0], q[1], 30)) || G.vehicles.some(v => Math.hypot(v.x - q[0], v.z - q[1]) < 4.2)) return; q.v = G.addVehicle(q[3] || ['camioneta', 'suv', 'station', 'sedan', 'clasico', 'hatch', 'camioneta'][i % 7], q[0], q[1], q[2], [0xe9eaea, 0x8f959a, 0xf2f2f0, 0x5a6066, 0xb9bdc0, 0x2f3338][i * 5 % 6]); q.v.lot = true; });
     let peds = G.people.filter(p => p.ped).length;
-    for (let k = 0; k < 4 && peds < (night ? 9 : 24) * dense; k++) { const q = this.spot(G.fresh ? 10 : 45, e => (e.width / 2 + 1.25) * (Math.random() < .5 ? 1 : -1)); if (!q) continue; const p = new Person(q.x, q.z, Math.random() < .3 ? { cap: pick([0xc8442e, 0x2f6fa5, 0x22262a, 0xe8c23a]) } : Math.random() < .15 ? { shirt: 0xff7a1a, cap: 0xf5f5f0 } : {}); p.h = q.h; p.ped = { e: q.e, dir: q.dir, s: q.s, off: q.off, v: 1.1 + Math.random() * .6, scare: 0 }; G.people.push(p); peds++; }
+    for (let k = 0; k < 6 && peds < (night ? 12 : 32) * dense; k++) { const q = this.spot(G.fresh ? 10 : 40, e => (e.width / 2 + 1.25) * (Math.random() < .5 ? 1 : -1), 150); if (!q) continue; const p = new Person(q.x, q.z, gente.listo ? aspecto(q.x, q.z, night) : Math.random() < .3 ? { cap: pick([0xc8442e, 0x2f6fa5, 0x22262a, 0xe8c23a]) } : Math.random() < .15 ? { shirt: 0xff7a1a, cap: 0xf5f5f0 } : {}); p.h = q.h; p.ped = { e: q.e, dir: q.dir, s: q.s, off: q.off, v: 1.1 + Math.random() * .6, scare: 0 }; G.people.push(p); peds++; }
     G.fresh = false;
   }
   update(dt) { if ((this.tick -= dt) <= 0) { this.tick = .5; this.populate(); } this.traffic(dt); this.walkers(dt); this.police(dt); }
@@ -74,6 +87,7 @@ export class City {
       const see = (x, z, hx, w) => { const rx = x - v.x, rz = z - v.z, f = rx * fx + rz * fz - v.t.L / 2, l = Math.abs(rx * fz - rz * fx); if (f > -1 && f < 5 + v.speed * 1.3 && l < w && hx > -.35) blocked = Math.min(blocked, f); };
       for (const o of G.vehicles) if (o !== v && Math.abs(o.x - v.x) < 26 && Math.abs(o.z - v.z) < 26) see(o.x - Math.sin(o.h) * o.t.L * .4, o.z - Math.cos(o.h) * o.t.L * .4, o === G.car ? 1 : fx * Math.sin(o.h) + fz * Math.cos(o.h), 1.05 + o.t.W / 2 * .8);
       if (!v.panic) for (const p of G.people) if (!p.hidden) see(p.x, p.z, 1, 1.5);
+      const rojo = v.panic ? Infinity : semaforo(v, a, end, e.len - n.s); if (rojo < speed) { speed = rojo; v.wait = 0; }
       if (blocked < 1e8) { speed = Math.min(speed, Math.max(0, (blocked - 2.6) * 1.1)); v.wait = (v.wait || 0) + dt; if (v.wait > 5 && Math.random() < dt * .4) G.sfx('horn', v.x, v.z); if (v.wait > 9) { speed = 4; if (v.wait > 12) v.wait = 0; } } else v.wait = 0;
       driveTo(v, tp.x, tp.z, speed, dt); if (speed < .5) v.throttle = v.speed > .4 ? -1 : 0;
     }
@@ -106,7 +120,7 @@ export class City {
     const ts = Math.hypot(T.vx, T.vz); let grab = false;
     for (const v of cops) {
       if (v.dead) { v.throttle = 0; continue; } const d = Math.hypot(v.x - T.x, v.z - T.z), fast = v.t.vmax * (.6 + stars * .08);
-      if (!G.car && v.crew && d < 24) { v.hand = true; v.throttle = 0; v.steer = 0; if (Math.abs(v.speed) < 2) { v.crew = 0; const p = new Person(v.x + Math.cos(v.h) * 1.7, v.z - Math.sin(v.h) * 1.7, { shirt: 0x3d5a40, pants: 0x2b3d2e, shoes: 0x111111, cap: 0x2b3d2e, sleeve: 0x3d5a40, skin: 0xc68e68 }); p.cop = true; p.car = v; G.people.push(p); } continue; }
+      if (!G.car && v.crew && d < 24) { v.hand = true; v.throttle = 0; v.steer = 0; if (Math.abs(v.speed) < 2) { v.crew = 0; const p = new Person(v.x + Math.cos(v.h) * 1.7, v.z - Math.sin(v.h) * 1.7, gente.listo ? carabinero() : { shirt: 0x3d5a40, pants: 0x2b3d2e, shoes: 0x111111, cap: 0x2b3d2e, sleeve: 0x3d5a40, skin: 0xc68e68 }); p.cop = true; p.car = v; G.people.push(p); } continue; }
       if (!v.crew) { v.throttle = 0; v.hand = true; if (G.car && !G.people.some(p => p.cop && p.car === v)) v.crew = 1; continue; }
       if (v.see && d < 48) { const lead = clamp(d / 28, 0, 1.1), ram = stars >= 3; driveTo(v, T.x + T.vx * lead, T.z + T.vz * lead, ram || d > 11 ? Math.min(fast, ts + (ram ? 13 : 6) + d * .2) : ts + 1, dt); }
       else this.nav.drive(v, fast * .72, dt);

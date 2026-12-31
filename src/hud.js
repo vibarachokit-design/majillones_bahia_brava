@@ -2,6 +2,9 @@
 import { world, graph, heightAt, surfaceAt, SURF, X0, Z0, W, D, nearestEdge, clamp } from './world.js';
 import { props } from './props.js';
 import { CHARS } from './screens.js';
+import { MOVIL } from './movil.js';
+import { enTactil } from './tactil.js';
+const RES = MOVIL ? Math.min(devicePixelRatio, 2) : 1; // el mapa grande, nítido en pantallas densas
 const $ = s => document.querySelector(s), money = n => '$' + Math.round(n).toLocaleString('es-CL');
 const far = d => d >= 1000 ? (d / 1000).toFixed(1).replace('.', ',') + ' km' : Math.round(d / 10) * 10 + ' m';
 const LAND = '#4a5f56', INK = '#0b1720', SAND = '#f4d3a1';
@@ -19,14 +22,15 @@ export class Hud {
     g.lineCap = 'round'; for (const [col, ex] of [['#24353a', 3.5], ['#d3d6ba', 0]]) for (const e of graph.edges) { g.strokeStyle = col; g.lineWidth = Math.max(5, e.width) + ex; g.beginPath(); g.moveTo(e.a.x, e.a.z); g.lineTo(e.b.x, e.b.z); g.stroke(); }
   }
   set(id, v) { if (this.shown[id] !== v) { this.shown[id] = v; $(id).textContent = v; } }
-  objective(t) { if (this.shown.obj !== t) { this.shown.obj = t; const e = $('#objective'); e.textContent = t; } }
+  objective(t) { t = enTactil(t); if (this.shown.obj !== t) { this.shown.obj = t; const e = $('#objective'); e.textContent = t; } }
   timer(s) { const e = $('#timer'); e.hidden = s == null; if (s != null) { const v = Math.max(0, Math.ceil(s)); e.textContent = `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`; e.classList.toggle('low', v < 15); } }
   vital(name, v) { $('#vital').hidden = name == null; if (name != null) { $('#vital span').textContent = name; $('#vital i').style.width = clamp(v, 0, 100) + '%'; } }
-  help(t, s = 6) { $('#help').textContent = t; $('#help').classList.add('on'); this.helpT = s; }
+  help(t, s = 6) { $('#help').textContent = enTactil(t); $('#help').classList.add('on'); this.helpT = s; }
   banner(a, b, kind, s = 4.2) { const e = $('#banner'); e.className = 'on ' + kind; e.innerHTML = '<b></b><span></span>'; e.firstChild.textContent = a; e.lastChild.textContent = b; this.banT = s; }
   count(t) { const e = $('#count'); e.textContent = t; e.classList.remove('go'); void e.offsetWidth; e.classList.add('go'); }
   talk(who, txt) { this.queue.push([who, txt]); }
   talkClear() { this.queue = this.queue.slice(0, 2); }
+  clear() { this.queue = []; this.talkT = this.helpT = this.banT = 0; $('#talk').classList.remove('on'); }
   get talking() { return this.queue.length || this.talkT > 0; }
   update(dt) {
     const G = this.G; if ((this.helpT -= dt) < 0) $('#help').classList.remove('on'); if ((this.banT -= dt) < 0) $('#banner').className = '';
@@ -84,15 +88,15 @@ export class Hud {
   bindMap() {
     this.dests = DESTS.map(([name, k]) => { const p = world.data.places.find(q => q.name === k); if (!p) return null; const q = nearestEdge(p.x, p.z); return { name, x: q.x, z: q.z }; }).filter(Boolean);
     const [up, down, me] = $('#zoom').children; up.onclick = () => this.zoomMap(1.4); down.onclick = () => this.zoomMap(1 / 1.4); me.onclick = () => { this.map.x = this.G.focus.x; this.map.z = this.G.focus.z; }; $('#mapback').onclick = () => this.G.toggleMap(false);
-    const e = $('#bigmap'); let d = null, moved = 0; const w = (x, y) => { const b = e.getBoundingClientRect(), k = e.width / b.width; return [this.map.x + ((x - b.left) * k - e.width / 2) / this.map.s, this.map.z + ((y - b.top) * k - e.height / 2) / this.map.s]; };
-    e.addEventListener('pointerdown', q => { d = [q.clientX, q.clientY]; moved = 0; e.setPointerCapture(q.pointerId); }); e.addEventListener('pointermove', q => { if (!d) return; const dx = q.clientX - d[0], dy = q.clientY - d[1]; moved += Math.abs(dx) + Math.abs(dy); this.map.x -= dx / this.map.s; this.map.z -= dy / this.map.s; d = [q.clientX, q.clientY]; });
-    e.addEventListener('pointerup', q => { d = null; if (moved < 5) { const [x, z] = w(q.clientX, q.clientY); this.G.setWay(this.G.way && Math.hypot(this.G.way.x - x, this.G.way.z - z) < 14 / this.map.s ? null : { x, z }); this.list(); } });
+    const e = $('#bigmap'); let d = null, moved = 0; const w = (x, y) => { const b = e.getBoundingClientRect(); return [this.map.x + (x - b.left - b.width / 2) / this.map.s, this.map.z + (y - b.top - b.height / 2) / this.map.s]; }, T = new Map(); // dedos sobre el mapa: con dos se acerca y se aleja
+    e.addEventListener('pointerdown', q => { T.set(q.pointerId, [q.clientX, q.clientY]); d = [q.clientX, q.clientY]; moved = T.size > 1 ? 99 : 0; e.setPointerCapture(q.pointerId); }); e.addEventListener('pointermove', q => { if (!d) return; if (T.size === 2) { const L = () => { const [a, b] = [...T.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; }, l = L(); T.set(q.pointerId, [q.clientX, q.clientY]); this.zoomMap(L() / l); d = [q.clientX, q.clientY]; return; } const dx = q.clientX - d[0], dy = q.clientY - d[1]; moved += Math.abs(dx) + Math.abs(dy); this.map.x -= dx / this.map.s; this.map.z -= dy / this.map.s; d = [q.clientX, q.clientY]; });
+    e.addEventListener('pointercancel', q => { T.delete(q.pointerId); d = null; }); e.addEventListener('pointerup', q => { T.delete(q.pointerId); d = T.size ? [...T.values()][0] : null; if (moved < 5) { const [x, z] = w(q.clientX, q.clientY); this.G.setWay(this.G.way && Math.hypot(this.G.way.x - x, this.G.way.z - z) < 14 / this.map.s ? null : { x, z }); this.list(); } });
     e.addEventListener('wheel', q => { q.preventDefault(); const [x, z] = w(q.clientX, q.clientY), k = clamp(this.map.s * (q.deltaY < 0 ? 1.18 : .85), .25, 4) / this.map.s; this.map.s *= k; this.map.x = x + (this.map.x - x) / k; this.map.z = z + (this.map.z - z) / k; }, { passive: false });
   }
   big() {
-    const e = $('#bigmap'), c = this.b; if (e.width !== innerWidth || e.height !== innerHeight) { e.width = innerWidth; e.height = innerHeight; } const { x, z, s } = this.map, G = this.G; c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#1b3e58'; c.fillRect(0, 0, e.width, e.height);
-    c.setTransform(s, 0, 0, s, e.width / 2 - x * s, e.height / 2 - z * s); c.drawImage(this.base, X0, Z0); this.route(c, 5 / s); c.setTransform(1, 0, 0, 1, 0, 0); const P = (a, b) => [e.width / 2 + (a - x) * s, e.height / 2 + (b - z) * s];
-    if (s > .6) { c.textAlign = 'center'; c.textBaseline = 'middle'; const boxes = []; c.font = '600 13px Bahnschrift, Arial'; for (const p of world.data.places) { if (/^S\/E/.test(p.name) || ['town', 'place'].includes(p.kind) && !/Muelle/.test(p.name)) continue; const [a, b] = P(p.x, p.z); if (a < 0 || b < 0 || a > e.width || b > e.height) continue; const w = c.measureText(p.name).width / 2 + 5; if (boxes.some(q => Math.abs(q[0] - a) < q[2] + w && Math.abs(q[1] - b) < 17)) continue; boxes.push([a, b, w]); c.strokeStyle = '#0b1720d0'; c.lineWidth = 4; c.strokeText(p.name, a, b); c.fillStyle = '#edf1ee'; c.fillText(p.name, a, b); }
+    const e = $('#bigmap'), c = this.b; const W = innerWidth, H = innerHeight; if (e.width !== (W * RES | 0) || e.height !== (H * RES | 0)) { e.width = W * RES; e.height = H * RES; } const { x, z, s } = this.map, G = this.G; c.setTransform(RES, 0, 0, RES, 0, 0); c.fillStyle = '#1b3e58'; c.fillRect(0, 0, W, H);
+    c.setTransform(s * RES, 0, 0, s * RES, (W / 2 - x * s) * RES, (H / 2 - z * s) * RES); c.drawImage(this.base, X0, Z0); this.route(c, 5 / s); c.setTransform(RES, 0, 0, RES, 0, 0); const P = (a, b) => [W / 2 + (a - x) * s, H / 2 + (b - z) * s];
+    if (s > .6) { c.textAlign = 'center'; c.textBaseline = 'middle'; const boxes = []; c.font = '600 13px Bahnschrift, Arial'; for (const p of world.data.places) { if (/^S\/E/.test(p.name) || ['town', 'place'].includes(p.kind) && !/Muelle/.test(p.name)) continue; const [a, b] = P(p.x, p.z); if (a < 0 || b < 0 || a > W || b > H) continue; const w = c.measureText(p.name).width / 2 + 5; if (boxes.some(q => Math.abs(q[0] - a) < q[2] + w && Math.abs(q[1] - b) < 17)) continue; boxes.push([a, b, w]); c.strokeStyle = '#0b1720d0'; c.lineWidth = 4; c.strokeText(p.name, a, b); c.fillStyle = '#edf1ee'; c.fillText(p.name, a, b); }
       if (s > 1.1) { const seen = {}; c.font = '500 12px Bahnschrift, Arial'; for (const q of [...graph.edges].sort((a, b) => b.len - a.len)) { if (!q.name || seen[q.name] || q.len * s < 90) continue; seen[q.name] = 1; const [a, b] = P((q.a.x + q.b.x) / 2, (q.a.z + q.b.z) / 2); let r = Math.atan2(q.dz, q.dx); if (Math.abs(r) > Math.PI / 2) r += Math.PI; c.save(); c.translate(a, b); c.rotate(r); c.fillStyle = '#22333a'; c.fillText(q.name, 0, 0, q.len * s); c.restore(); } } }
     for (const b of this.blips()) this.dot(c, ...P(b[0], b[1]), b); const [a, b] = P(G.focus.x, G.focus.z); c.save(); c.translate(a, b); c.rotate(Math.PI - G.heading); c.fillStyle = '#fff'; c.strokeStyle = INK; c.lineWidth = 3; c.beginPath(); c.moveTo(0, -14); c.lineTo(9, 11); c.lineTo(0, 6); c.lineTo(-9, 11); c.closePath(); c.stroke(); c.fill(); c.restore();
   }

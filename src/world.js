@@ -1,11 +1,12 @@
 // Mundo: carga el modelo de Mejillones y arma alturas, superficies, choques y red de calles
 import * as THREE from 'three';
 import { ground, facades } from './surface.js';
+import { levelGround } from './barrio.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // bloques genéricos que se reemplazan por edificios hechos a mano: Municipalidad, Capitanía, Museo e Iglesia
-const REBUILT = [[-498.5, -839, -478.5, -817.5], [-527, -1032, -502, -1007], [-530, -915, -486, -883], [421, -938, 443, -897]];
-const NO_FENCE = [[-507, -1026.8, -503, -1013], [-353, -705, -314, -696.5], [-493, -908, -487.5, -894]]; // Capitanía, Estación y Museo
+const REBUILT = [[-498.5, -839, -478.5, -817.5], [-527, -1032, -502, -1007], [-530, -915, -486, -883], [421, -938, 443, -897], [-352, -944, -294, -834], [118, -619, 191, -555], [-142, -848, -115, -808], [-94, -821.5, -45, -756], [-662, -1004, -616, -973], [-723, -959, -680, -943]];
+const NO_FENCE = [[-508, -1014.2, -498, -973], [-507, -1026.8, -503, -1013], [-392, -714, -314, -696.5], [-493, -908, -487.5, -894], [-733, -993, -677, -935], [240, -791, 260, -784.6]]; // Capitanía, Estación y Museo
 export const X0 = -2299, Z0 = -1540, W = 4139, D = 2339; // límites del mapa (m), muestreo de 1 m
 export const SURF = { sea: 0, sand: 1, land: 2, walk: 3, path: 4, road: 5 };
 const height = new Float32Array(W * D).fill(-2);
@@ -17,8 +18,8 @@ export const wrapAngle = a => { a = (a + Math.PI) % (2 * Math.PI); return a < 0 
 
 // Plataformas sobre el terreno (muelle, portal): rectángulos orientados, con pendiente a lo largo de s
 const decks = [], deckBox = [1e9, 1e9, -1e9, -1e9];
-export function addDeck(d) {
-  decks.push(d);
+export function addDeck(d) { // o una forma libre: { box: [x0, z0, x1, z1], f: (x, z) => altura o null, surf }
+  decks.push(d); if (d.f) { deckBox[0] = Math.min(deckBox[0], d.box[0]); deckBox[1] = Math.min(deckBox[1], d.box[1]); deckBox[2] = Math.max(deckBox[2], d.box[2]); deckBox[3] = Math.max(deckBox[3], d.box[3]); return; }
   for (const s of [d.s0, d.s1]) for (const t of [d.t0, d.t1]) { const x = d.x + d.dx * s - d.dz * t, z = d.z + d.dz * s + d.dx * t; d.box ??= [x, z, x, z]; for (const b of [d.box, deckBox]) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], z); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], z); } }
 }
 let deckY = 0;
@@ -27,6 +28,7 @@ function deckAt(x, z) {
   let hit = null; deckY = -1e9;
   for (const d of decks) {
     if (x < d.box[0] || x > d.box[2] || z < d.box[1] || z > d.box[3]) continue;
+    if (d.f) { const y = d.f(x, z); if (y !== null && y > deckY) { deckY = y; hit = d; } continue; }
     const u = x - d.x, v = z - d.z, s = u * d.dx + v * d.dz, t = v * d.dx - u * d.dz;
     if (s < d.s0 || s > d.s1 || t < d.t0 || t > d.t1) continue;
     const y = d.y0 + (d.y1 - d.y0) * (s - d.s0) / (d.s1 - d.s0); if (y > deckY) { deckY = y; hit = d; }
@@ -215,6 +217,7 @@ export async function loadWorld(buffer, data) {
   gltf.scene.traverse(o => { if (o.isMesh) m[o.name] = o; });
   // veredas y soleras un poco más abajo, para que no tapen la calzada en las pendientes
   for (const [k, d] of [['walks', .16], ['kerbs', .08]]) { const p = m[k].geometry.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) - d); }
+  levelGround(m);
   for (const [k, id] of Object.entries(LAYERS)) rasterize(m[k].geometry, id);
   buildGraph(data.roads);
   // el fondo marino pintado baja, para dejar lugar al mar animado
@@ -249,6 +252,7 @@ export async function loadWorld(buffer, data) {
     addSegment(x1, z1, x2, z2, bp.getY(bi[t + 2]), bp.getY(a), 0.12);
   }
   bg.setIndex(keep);
+  { const c = bg.attributes.color; for (let i = 0; i < c.count; i++) if (c.getX(i) < .1) c.setXYZ(i, .35, .31, .25); } // cierres que venían casi negros
 
   // materiales con luz real en vez de los planos del archivo
   const facade = m.walls.material.map; facade.anisotropy = 4;

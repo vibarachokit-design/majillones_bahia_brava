@@ -1,5 +1,6 @@
 // Cielo, sol, luna, mar, camanchaca y paso del día
 import * as THREE from 'three';
+import { SOMBRA, MINIMO } from './movil.js';
 import { clamp, lerp, seaDepth } from './world.js';
 import { U } from './surface.js';
 
@@ -16,7 +17,7 @@ const KEYS = [
   [20.8, C(0x141c40), C(0x5a3b54), C(0x8a88c0), .5,  .6],
   [24,   C(0x050a18), C(0x101a2e), C(0x7f9cd8), .45, .5],
 ];
-export const sky = { hour: 9.5, night: 0, fog: 0, fogTarget: 0, rain: 0, rainTarget: 0, wet: 0, sunDir: new THREE.Vector3(), rate: 1 / 60 };
+export const sky = { hour: 9.5, night: 0, gold: 0, fog: 0, fogTarget: 0, rain: 0, rainTarget: 0, wet: 0, sunDir: new THREE.Vector3(), rate: 1 / 60 };
 
 export const zen = new THREE.Color(), hor = new THREE.Color(), sunC = new THREE.Color(), mist = C(0xb8b4ac), tmp = new THREE.Color();
 export let dome, sea, sun, hemi, scene;
@@ -24,8 +25,8 @@ export function initSky(s) {
   scene = s; s.fog = new THREE.FogExp2(0xffffff, .0002);
   hemi = new THREE.HemisphereLight(0xffffff, 0x9a7a58, 1.5); s.add(hemi);
   sun = new THREE.DirectionalLight(0xffffff, 3); sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -.0002; sun.shadow.normalBias = .12; // sombra general; la de cerca está en cinefx.js
-  Object.assign(sun.shadow.camera, { left: -330, right: 330, top: 330, bottom: -330, near: 10, far: 900 });
+  sun.shadow.mapSize.set(SOMBRA.lejos, SOMBRA.lejos); sun.shadow.bias = MINIMO ? -.0007 : -.0002; sun.shadow.normalBias = MINIMO ? .35 : .12; // sombra general; la de cerca está en cinefx.js
+  Object.assign(sun.shadow.camera, { left: -SOMBRA.radio, right: SOMBRA.radio, top: SOMBRA.radio, bottom: -SOMBRA.radio, near: 10, far: 900 });
   s.add(sun, sun.target);
   dome = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 20), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
@@ -87,9 +88,10 @@ export function updateSky(dt, focus, cam) {
   const rn = sky.rain, ov = lerp(1, .1, sky.night); hor.lerp(tmp.setRGB(.30 * ov + .012 * sky.night, .34 * ov + .014 * sky.night, .40 * ov + .05 * sky.night), rn * .85); zen.lerp(tmp.multiplyScalar(.62), rn * .9);
   const isSun = sky.hour > 6.1 && sky.hour < 20.2, p = isSun ? (sky.hour - 6.1) / 14.1 : ((sky.hour + 24 - 20.2) % 24) / 9.9, ang = p * Math.PI;
   sky.sunDir.set(Math.cos(ang), Math.sin(ang) * .95 + .07, -.42).normalize(); // el sol pasa por el norte
+  sky.gold = clamp(1.25 - sky.sunDir.y * 2, 0, 1) * (1 - sky.night) * (1 - rn); // 1 con el sol bajo
   sun.color.copy(sunC); sun.intensity = lerp(a[4], b[4], t) * (1 - sky.fog * .75) * (1 - rn * .8) * clamp(sky.sunDir.y * 9, .15, 1);
-  hemi.color.copy(hor).lerp(C2, .45); hemi.intensity = lerp(a[5], b[5], t) * (1 + sky.night * (.6 + sky.rain * .5));
-  const step = 660 / 4096 * 4, fx = Math.round(focus.x / step) * step, fz = Math.round(focus.z / step) * step;
+  hemi.color.copy(hor).lerp(C2, .45); hemi.intensity = lerp(a[5], b[5], t) * (1 + sky.night * ((MINIMO ? 1.1 : .6) + sky.rain * .5)); // sin faroles que alumbren, la noche parte más clara
+  const step = 2 * SOMBRA.radio / SOMBRA.lejos * 4, fx = Math.round(focus.x / step) * step, fz = Math.round(focus.z / step) * step;
   sun.target.position.set(fx, focus.y, fz); sun.position.copy(sun.target.position).addScaledVector(sky.sunDir, 450);
   scene.fog.color.copy(hor); scene.fog.density = lerp(.00016, .0135, sky.fog) + rn * .0028;
   dome.position.copy(cam.position); const u = dome.material.uniforms; u.night.value = sky.night; u.mistA.value = Math.max(sky.fog, rn * .55); u.time.value += dt;

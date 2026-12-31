@@ -1,12 +1,16 @@
 // Materiales con relieve y desgaste calculados en el sombreador: estuco, zinc, madera, vidrio con interior y suelo mojado
 import * as THREE from 'three';
+import { MINIMO } from './equipo.js';
 
 /** Valores que comparten todos los materiales y efectos */
 export const U = {
   uWet: { value: 0 }, uRain: { value: 0 }, uT: { value: 0 }, uDet: { value: 1 }, uDark: { value: 0 },
   uZen: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uSunC: { value: new THREE.Color() }, uSun: { value: new THREE.Vector3(0, 1, 0) },
 };
-export const NOISE = /* glsl */`
+export const NOISE = MINIMO ? /* glsl */`
+  float gh(vec2 p){ p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.31); }
+  float gn(vec2 p){ return .5; }
+  float puddle(vec2 p){ return 0.; }` : /* glsl */`
   float gh(vec2 p){ p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.31); }
   float gn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(gh(i), gh(i + vec2(1, 0)), f.x), mix(gh(i + vec2(0, 1)), gh(i + 1.), f.x), f.y); }
   float puddle(vec2 p){ return smoothstep(.565, .64, gn(p * .13 + 7.) * .62 + gn(p * .41) * .38); }`;
@@ -14,11 +18,12 @@ const HEAD = /* glsl */`
   uniform float uWet, uRain, uT, uDet, uDark; uniform vec3 uZen, uHor, uSunC, uSun; varying vec3 vW, vNw;
   ${NOISE}
   // inclina la normal según un relieve en metros
-  vec3 relief(vec3 n, float h, float f){ vec3 a = dFdx(-vViewPosition), b = dFdy(-vViewPosition), r1 = cross(b, n), r2 = cross(n, a); float d = dot(a, r1) * f; return normalize(abs(d) * n - sign(d) * (dFdx(h) * r1 + dFdy(h) * r2)); }
+  vec3 relief(vec3 n, float h, float f){ ${MINIMO ? 'return n;' : ''} vec3 a = dFdx(-vViewPosition), b = dFdy(-vViewPosition), r1 = cross(b, n), r2 = cross(n, a); float d = dot(a, r1) * f; return normalize(abs(d) * n - sign(d) * (dFdx(h) * r1 + dFdy(h) * r2)); }
   vec3 skyIn(vec3 r){ return r.y > 0. ? mix(uHor, uZen, pow(r.y, .45)) : mix(uHor * .55, uHor * vec3(.3, .25, .2), min(1., -r.y * 3.)); }
   // Vidrio: refleja el cielo y deja ver una pieza por dentro, con profundidad. lit: luz encendida
   vec3 glass(vec2 q, vec3 N, vec3 T, float lit, out vec3 glow){
     vec3 V = normalize(vW - cameraPosition), r = reflect(V, N); float f = .05 + .95 * pow(1. - abs(dot(V, N)), 5.);
+    ${MINIMO ? 'glow = vec3(1., .62, .28) * lit * (.18 + .3 * gh(floor(q / vec2(3.1, 2.75)) + 3.7)); return uHor * .02 + skyIn(r) * f * 1.15 + vec3(.012, .016, .02) * (1. - uDark);' : ''}
     vec2 S = vec2(3.1, 2.75), c = floor(q / S), l = q - c * S; vec3 d = vec3(dot(V, T), V.y, max(-dot(V, N), .02)); float rnd = gh(c + 3.7), rn2 = gh(c + 41.3);
     vec3 k = vec3(d.x > 0. ? (S.x - l.x) / d.x : -l.x / min(d.x, -1e-4), d.y > 0. ? (S.y - l.y) / max(d.y, 1e-4) : -l.y / min(d.y, -1e-4), 3.4 / d.z); float m = min(k.x, min(k.y, k.z)); vec3 h = vec3(l, 0.) + d * m;
     vec3 w = mix(vec3(.62, .5, .36), vec3(.42, .55, .52), rnd), in3 = m == k.y ? (d.y > 0. ? vec3(.7) : vec3(.3, .17, .09)) : m == k.z ? w * (1. - .45 * step(abs(h.x - .9 - rn2), .5) * step(h.y, 1.9)) : w * .75;
@@ -96,7 +101,8 @@ export function ground(mat, kind) {
         diffuseColor.rgb = diffuseColor.rgb * (1.3 + (big - .5) * .8 + (fine - .5) * .7 * nk + (ag - .5 * nk) * .7) + vec3(.03, .02, .012) * smoothstep(.45, .9, big + mid * .15);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.62, .64, .68), patchy * uDet); diffuseColor.rgb *= 1. - .45 * oil * uDet;
         vec2 w = p + vec2(gn(p * .8), gn(p * .8 + 9.)) * 1.4 + vec2(gn(p * 5.), gn(p * 5. + 9.)) * .22; float c1 = abs(gn(w * .55) - .5), c2 = abs(gn(w * 1.9 + 4.) - .5), cz = smoothstep(.45, .6, gn(p * .11 + 3.)) * smoothstep(.42, .58, gn(p * .63 + 23.)) * (.35 + .65 * gn(p * 7.));
-        float cr = max(smoothstep(.008, .0, c1), smoothstep(.02, .0, c2) * smoothstep(.6, .75, gn(p * .21 + 17.))) * cz * mk * uDet; diffuseColor.rgb *= 1. - .5 * cr; rel += ag * .004 * uDet + fine * .004 * nk * uDet - cr * .012;`
+        float cr = max(smoothstep(.008, .0, c1), smoothstep(.02, .0, c2) * smoothstep(.6, .75, gn(p * .21 + 17.))) * cz * mk * uDet; diffuseColor.rgb *= 1. - .5 * cr; { vec2 a = p - vec2(-920.2, -961.3), b = vec2(15.8, 102.2), c = p - vec2(-930.1, -855.9), d = vec2(91., -13.5); float r = min(length(a - b * clamp(dot(a, b) / dot(b, b), 0., 1.)), length(c - d * clamp(dot(c, d) / dot(d, d), 0., 1.))); vec2 e = p - vec2(-357., -955.), f = vec2(34., 240.); r = min(r, length(e - f * clamp(dot(e, f) / dot(f, f), 0., 1.)) * .8 - 4.); // pasaje Lord Cochrane y San Martín: asfalto viejo, gris claro
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * .9 + vec3(.088, .08, .07) * (.8 + .5 * big), 1. - smoothstep(9., 48., r)); } rel += ag * .004 * uDet + fine * .004 * nk * uDet - cr * .012;`
       : kind === 3 ? `vec2 c = p / 1.2, g = abs(fract(c) - .5); float j = smoothstep(.47, .5, max(g.x, g.y)), id = gh(floor(c)), br = step(.93, id) * smoothstep(.03, .0, abs(gn(p * 1.4) - .5)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.3, .23, .18), .58) * (1. + (big - .5) * .4 + (fine - .5) * .4 * nk + (id - .5) * .22) * (1. - .45 * j * exp(-dist * .02)) * (1. - .5 * br * mk);
         diffuseColor.rgb *= 1. - .3 * smoothstep(.6, .8, gn(p * .8 + 5.)) * uDet; rel += (fine * .004 + id * .006 - j * .012 - br * .008) * nk * uDet;`
       : 'diffuseColor.rgb *= 1. + (big - .5) * .3 + (fine - .5) * .35 * nk; rel += fine * .006 * nk * uDet;'}
@@ -110,7 +116,7 @@ export function cloth(mat) {
   return patch(mat, 'ropa', s => {
     s.vertexShader = s.vertexShader.replace('varying vec3 vW, vNw;', 'varying vec3 vW, vNw, vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position;');
     put(s, 'void main() {', 'varying vec3 vP;\nvoid main() {');
-    put(s, '#include <color_fragment>', '#include <color_fragment>\nfloat rel = 0.; { float d = exp(-length(cameraPosition - vW) * .12) * uDet; vec2 p = vec2(atan(vP.z, vP.x) * .12, vP.y); float f = gn(vec2(p.x * 26., p.y * 9. + p.x * 30.)), w = gn(p * 190.); rel = (f * .012 + w * .0003) * d; diffuseColor.rgb *= 1. + ((f - .5) * .3 + (w - .5) * .08) * d; diffuseColor.rgb *= 1. - .3 * uWet; }');
+    put(s, '#include <color_fragment>', '#include <color_fragment>\nfloat rel = 0.; { float d = exp(-length(cameraPosition - vW) * .12) * uDet; vec2 p = vec2(atan(vP.z, vP.x) * .12, vP.y); float f = gn(vec2(p.x * 26., p.y * 9. + p.x * 30.)), w = gn(p * 190.); float weave = sin(p.x*720.)*sin(p.y*670.); float fade = gn(p*12.); rel = (f * .009 + w * .00045 + weave*.00011) * d; diffuseColor.rgb *= 1. + ((f - .5) * .26 + (w - .5) * .10 + weave*.055 + (fade-.5)*.14) * d; diffuseColor.rgb *= 1. - .3 * uWet; }');
     put(s, '#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (rel != 0.) normal = relief(normal, rel, faceDirection);');
   });
 }
@@ -120,8 +126,24 @@ export function carPaint(mat) {
   return patch(mat, 'auto', s => {
     put(s, '#include <color_fragment>', `#include <color_fragment>
       int K = int(vSf.x + .5); float cd = length(cameraPosition - vW), ck = exp(-cd * .06) * uDet; vec2 q = vec2(vO.z, vO.y + vO.x * .3); float du = K == 3 ? 0. : (K == 6 ? .5 : 1.) * smoothstep(.75, .22, vO.y + gn(q * 3.) * .3) * .55 * uDet * (1. - uWet * .7); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.33, .24, .16), du);
-      vec2 g = vec2(vO.z + vO.x, abs(vNw.y) > .6 ? vO.x : vO.y) * 34., gi = floor(g), gf = fract(g) - .5; vec2 o = vec2(gh(gi), gh(gi + 7.)) - .5; float dr = smoothstep(.3, .05, length(gf - o * .5)) * step(.5, gh(gi + 3.)) * uWet * ck, rel = dr * .004;`);
+      vec2 g = vec2(vO.z + vO.x, abs(vNw.y) > .6 ? vO.x : vO.y) * 34., gi = floor(g), gf = fract(g) - .5; vec2 o = vec2(gh(gi), gh(gi + 7.)) - .5; float flakes = gn(q*380.)-.5; diffuseColor.rgb *= 1.+flakes*.065*ck; float dr = smoothstep(.3, .05, length(gf - o * .5)) * step(.5, gh(gi + 3.)) * uWet * ck, rel = dr * .004;`);
     put(s, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = K == 3 ? .04 : K == 6 ? .9 : mix(roughnessFactor, .85, du); roughnessFactor = mix(roughnessFactor, roughnessFactor * .45, uWet);');
     put(s, '#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (rel != 0.) normal = relief(normal, rel, faceDirection);');
   }, { PIEZA: 1 });
+}
+
+// Microrelieve de piel a escala local; se atenúa en la distancia para no crear parpadeo.
+export function skinSurface(mat){
+ return patch(mat,'piel3',s=>{
+  s.vertexShader=s.vertexShader.replace('varying vec3 vW, vNw;','varying vec3 vW, vNw, vSkin;').replace('#include <begin_vertex>','#include <begin_vertex>\nvSkin = position;');
+  put(s,'void main() {','varying vec3 vSkin;\nvoid main() {');
+  put(s,'#include <color_fragment>',`#include <color_fragment>
+  float skFade=exp(-length(cameraPosition-vW)*1.15)*uDet;
+  vec2 skP=vec2(atan(vSkin.z,vSkin.x)*.12,vSkin.y);
+  float skGrain=gn(skP*820.), skPore=gn(skP*185.);
+  diffuseColor.rgb *= 1.+skFade*((skGrain-.5)*.075+(skPore-.5)*.035);
+  float skRel=(skGrain-.5)*.00014*skFade;`);
+  put(s,'#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+(skPore-.5)*.12*skFade,.46,.9);');
+  put(s,'#include <normal_fragment_maps>','#include <normal_fragment_maps>\nif(abs(skRel)>0.)normal=relief(normal,skRel,faceDirection);');
+ });
 }
